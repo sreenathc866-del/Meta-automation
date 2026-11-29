@@ -131,6 +131,36 @@ function logoutAdmin() {
     showPinOverlay();
 }
 
+// Support instant zero-latency touch and pointer events on mobile keypad
+function initKeypadListeners() {
+    const keypadGrid = document.getElementById('pin-keypad-grid');
+    if (!keypadGrid) return;
+
+    // Use pointerdown to eliminate 300ms mobile touch delay
+    keypadGrid.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        
+        e.preventDefault(); // Prevent virtual click synthesis & double-tap delay
+
+        if (btn.hasAttribute('data-pin')) {
+            const digit = btn.getAttribute('data-pin');
+            handlePinInput(digit);
+        } else if (btn.id === 'pin-btn-backspace') {
+            handlePinBackspace();
+        } else if (btn.id === 'pin-btn-clear') {
+            clearPin();
+        }
+    }, { passive: false });
+}
+
+// Attach listeners once DOM is ready
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initKeypadListeners);
+} else {
+    initKeypadListeners();
+}
+
 // Support physical keyboard digit input for desktop users
 document.addEventListener('keydown', (e) => {
     const overlay = document.getElementById('pin-lock-overlay');

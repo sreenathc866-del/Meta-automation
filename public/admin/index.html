@@ -809,53 +809,53 @@
             <div id="pin-error-msg" style="min-height: 22px; font-size: 0.82rem; color: #f87171; margin-bottom: 16px; text-align: center; font-weight: 500;"></div>
 
             <!-- Authentic iPhone Glassmorphism Keypad Grid -->
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 22px; width: 100%; max-width: 280px;">
-                <button type="button" class="keypad-btn" onclick="handlePinInput('1')">
+            <div id="pin-keypad-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 22px; width: 100%; max-width: 280px; touch-action: manipulation;">
+                <button type="button" class="keypad-btn" data-pin="1">
                     <span class="keypad-num">1</span>
                     <span class="keypad-sub">&nbsp;</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('2')">
+                <button type="button" class="keypad-btn" data-pin="2">
                     <span class="keypad-num">2</span>
                     <span class="keypad-sub">ABC</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('3')">
+                <button type="button" class="keypad-btn" data-pin="3">
                     <span class="keypad-num">3</span>
                     <span class="keypad-sub">DEF</span>
                 </button>
                 
-                <button type="button" class="keypad-btn" onclick="handlePinInput('4')">
+                <button type="button" class="keypad-btn" data-pin="4">
                     <span class="keypad-num">4</span>
                     <span class="keypad-sub">GHI</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('5')">
+                <button type="button" class="keypad-btn" data-pin="5">
                     <span class="keypad-num">5</span>
                     <span class="keypad-sub">JKL</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('6')">
+                <button type="button" class="keypad-btn" data-pin="6">
                     <span class="keypad-num">6</span>
                     <span class="keypad-sub">MNO</span>
                 </button>
                 
-                <button type="button" class="keypad-btn" onclick="handlePinInput('7')">
+                <button type="button" class="keypad-btn" data-pin="7">
                     <span class="keypad-num">7</span>
                     <span class="keypad-sub">PQRS</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('8')">
+                <button type="button" class="keypad-btn" data-pin="8">
                     <span class="keypad-num">8</span>
                     <span class="keypad-sub">TUV</span>
                 </button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('9')">
+                <button type="button" class="keypad-btn" data-pin="9">
                     <span class="keypad-num">9</span>
                     <span class="keypad-sub">WXYZ</span>
                 </button>
                 
-                <button type="button" class="keypad-side-btn" onclick="clearPin()">Clear</button>
-                <button type="button" class="keypad-btn" onclick="handlePinInput('0')">
+                <button type="button" class="keypad-side-btn" id="pin-btn-clear">Clear</button>
+                <button type="button" class="keypad-btn" data-pin="0">
                     <span class="keypad-num">0</span>
                     <span class="keypad-sub">&nbsp;</span>
                 </button>
-                <button type="button" class="keypad-side-btn" onclick="handlePinBackspace()">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: auto;">
+                <button type="button" class="keypad-side-btn" id="pin-btn-backspace">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: auto; pointer-events: none;">
                         <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"></path>
                         <line x1="18" y1="9" x2="12" y2="15"></line>
                         <line x1="12" y1="9" x2="18" y2="15"></line>
@@ -988,9 +988,12 @@
             }
         }, { passive: false });
 
-        // Prevent double-tap zooming on iOS / Android
+        // Prevent double-tap zooming on iOS / Android (exclude keypad buttons)
         let lastTouchEnd = 0;
         document.addEventListener('touchend', function (e) {
+            if (e.target.closest('#pin-keypad-grid') || e.target.closest('.keypad-btn') || e.target.closest('.keypad-side-btn')) {
+                return; // Let keypad handle fast taps with zero interference
+            }
             const now = Date.now();
             if (now - lastTouchEnd <= 300) {
                 e.preventDefault();
@@ -1015,6 +1018,6 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=31"></script>
+    <script src="app.js?v=32"></script>
 </body>
 </html>
