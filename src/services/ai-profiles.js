@@ -1,8 +1,29 @@
 const fs = require('fs');
 const path = require('path');
+const { db } = require('./firebase');
 
 const PROFILES_DIR = path.join(__dirname, '../../data/ai_profiles');
 const ACTIVE_FILE = path.join(PROFILES_DIR, '_active.json');
+
+let cachedActiveProfileId = undefined;
+
+// Sync active profile from Firestore on startup so Render redeploys never reset it
+(async function syncActiveFromFirestore() {
+  try {
+    const doc = await db.collection('ai_settings').doc('active').get();
+    if (doc.exists && doc.data().activeProfileId !== undefined) {
+      cachedActiveProfileId = doc.data().activeProfileId || null;
+      fs.mkdirSync(PROFILES_DIR, { recursive: true });
+      fs.writeFileSync(ACTIVE_FILE, JSON.stringify({
+        activeProfileId: cachedActiveProfileId,
+        updatedAt: new Date().toISOString()
+      }, null, 2), 'utf8');
+      console.log(`[AI Profiles] Synced active profile from Firestore: ${cachedActiveProfileId}`);
+    }
+  } catch (err) {
+    console.warn('[AI Profiles] Firestore sync skipped:', err.message);
+  }
+})();
 
 const DEFAULT_AUTORICKSHAW_INSTRUCTIONS = `You are a top-tier, real human sales consultant chatting on WhatsApp for Street Talks (StreetTalks Kochi).
 YOU ARE NOT A BOT, NOT AN AI, AND NOT A SCRIPT. TALK EXACTLY LIKE A SHARP, POLITE, AND CARING LOCAL HUMAN BUSINESS CONSULTANT.
@@ -155,10 +176,12 @@ function sanitizeProfileId(rawId) {
 }
 
 function getActiveProfileId() {
+  if (cachedActiveProfileId !== undefined) return cachedActiveProfileId;
   ensureProfilesInitialized();
   try {
     const data = JSON.parse(fs.readFileSync(ACTIVE_FILE, 'utf8'));
-    return data.activeProfileId || null;
+    cachedActiveProfileId = data.activeProfileId || null;
+    return cachedActiveProfileId;
   } catch (err) {
     return null;
   }
@@ -166,24 +189,26 @@ function getActiveProfileId() {
 
 function setActiveProfile(profileId) {
   ensureProfilesInitialized();
-  if (profileId) {
-    const safeId = sanitizeProfileId(profileId);
-    const filePath = path.join(PROFILES_DIR, `${safeId}.json`);
+  const nextId = profileId ? sanitizeProfileId(profileId) : null;
+  if (nextId) {
+    const filePath = path.join(PROFILES_DIR, `${nextId}.json`);
     if (!fs.existsSync(filePath)) {
-      throw new Error(`Profile "${safeId}" not found.`);
+      throw new Error(`Profile "${nextId}" not found.`);
     }
-    fs.writeFileSync(ACTIVE_FILE, JSON.stringify({
-      activeProfileId: safeId,
-      updatedAt: new Date().toISOString()
-    }, null, 2), 'utf8');
-    return safeId;
-  } else {
-    fs.writeFileSync(ACTIVE_FILE, JSON.stringify({
-      activeProfileId: null,
-      updatedAt: new Date().toISOString()
-    }, null, 2), 'utf8');
-    return null;
   }
+  cachedActiveProfileId = nextId;
+  fs.writeFileSync(ACTIVE_FILE, JSON.stringify({
+    activeProfileId: nextId,
+    updatedAt: new Date().toISOString()
+  }, null, 2), 'utf8');
+
+  // Persist to Firestore so Render redeploys/restarts keep your choice
+  db.collection('ai_settings').doc('active').set({
+    activeProfileId: nextId,
+    updatedAt: new Date().toISOString()
+  }).catch(err => console.warn('[AI Profiles] Firestore save warning:', err.message));
+
+  return nextId;
 }
 
 function listProfiles() {
