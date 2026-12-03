@@ -317,14 +317,26 @@ function renderLeads() {
     let hotCount = 0;
     let broadcastCount = 0;
     let totalInboxUnread = 0;
+    let unreadChatsCount = 0;
     
     allLeadsCache.forEach(lead => {
         if (lead.lead_status === 'HOT') hotCount++;
         if (lead.lead_status === 'BROADCAST') broadcastCount++;
         if (lead.lead_status !== 'BROADCAST') {
-            totalInboxUnread += Number(lead.unread_count || 0);
+            const u = Number(lead.unread_count || 0);
+            totalInboxUnread += u;
+            if (u > 0) unreadChatsCount++;
         }
     });
+
+    // Update PWA Home Screen / Dock App Icon Red Badge Count (1 per unread chat, like WhatsApp)
+    if ('setAppBadge' in navigator) {
+        if (unreadChatsCount > 0) {
+            navigator.setAppBadge(unreadChatsCount).catch(() => {});
+        } else if ('clearAppBadge' in navigator) {
+            navigator.clearAppBadge().catch(() => {});
+        }
+    }
     
     let leadsToRender = allLeadsCache;
     if (currentFilter === 'BROADCASTS') {
@@ -366,7 +378,7 @@ function renderLeads() {
         const isCalled = lead.called === true;
         const calledBadgeHtml = isCalled 
             ? `<span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(16, 185, 129, 0.3);">📞 Called</span>` 
-            : '';
+            : `<span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(239, 68, 68, 0.3);">Not Called</span>`;
 
         card.innerHTML = `
             <div class="lead-header" style="display: flex; justify-content: space-between; align-items: center;">
@@ -542,7 +554,7 @@ async function loadLeadDetail(lead) {
     const isLeadCalled = lead.called === true;
     const calledHeaderBadge = isLeadCalled 
         ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>` 
-        : '';
+        : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`;
     document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>`;
     
     // Update menu text & icon for called status
@@ -811,7 +823,7 @@ async function toggleCurrentLeadCalled() {
             renderLeads();
             const calledHeaderBadge = resData.called 
                 ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>` 
-                : '';
+                : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`;
             document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} <span class="status-badge ${currentLead.lead_status}">${currentLead.lead_status}</span>`;
             updateMenuCalledState(resData.called);
         }
