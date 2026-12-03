@@ -21,26 +21,98 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 </head>
 <body>
+    <style>
+        @media (max-width: 768px) {
+            .navbar {
+                padding: 8px 10px !important;
+                gap: 6px !important;
+            }
+            .navbar .stats {
+                width: 100% !important;
+                gap: 6px !important;
+                flex-wrap: wrap !important;
+                justify-content: flex-start !important;
+            }
+            .navbar .stats button:not(#top-refresh-btn):not(#theme-toggle-btn):not(#logout-btn) {
+                padding: 4px 8px !important;
+                font-size: 0.74rem !important;
+                border-radius: 5px !important;
+            }
+            .navbar .stat-badge {
+                padding: 3px 7px !important;
+                font-size: 0.72rem !important;
+            }
+        }
+        .leads-panel .panel-header {
+            padding: 8px 12px !important;
+            min-height: 0 !important;
+        }
+        .leads-panel .panel-header h2 {
+            font-size: 1rem !important;
+            white-space: nowrap !important;
+            margin: 0 !important;
+        }
+        .leads-panel .panel-header .refresh-btn {
+            padding: 4px 8px !important;
+            font-size: 0.78rem !important;
+            white-space: nowrap !important;
+        }
+        .navbar {
+            overflow: visible !important;
+        }
+        .navbar button {
+            transition: transform 0.12s ease, opacity 0.12s ease !important;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .navbar button:active {
+            transform: scale(0.92) !important;
+            opacity: 0.8 !important;
+        }
+    </style>
     <header class="navbar">
-        <div class="logo" style="display: flex; align-items: center; gap: 8px;">
-            <img src="/favicon-32x32.png" alt="Street Talks" style="width: 24px; height: 24px; border-radius: 4px; object-fit: contain;">
-            <span>Street Talks</span>
+        <div class="logo" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <img src="/favicon-32x32.png" alt="Street Talks" style="width: 24px; height: 24px; border-radius: 4px; object-fit: contain;">
+                <span>Street Talks</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <button id="theme-toggle-btn" onclick="toggleDarkMode()" style="background: transparent; border: none; color: #a1a1aa; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; transition: color 0.2s;" title="Toggle Dark Mode">
+                    <svg xmlns="http://www.w3.org/2000/svg" id="theme-icon" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 22px; height: 22px;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+                    </svg>
+                </button>
+                <button id="logout-btn" onclick="logoutAdmin()" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Lock Admin Dashboard">🔒</button>
+                <button id="top-refresh-btn" onclick="window.location.reload()" style="background: transparent; border: none; color: #a1a1aa; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; font-size: 1.05rem; transition: color 0.2s;" title="Refresh Page">🔄</button>
+            </div>
         </div>
-        <div class="stats" style="display: flex; align-items: center; gap: 10px;">
-            <button id="export-excel-btn" onclick="exportLeadsToExcel()" style="background: #059669; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; gap: 5px;" title="Download customer rankings and details as Excel CSV">📊 Export Excel</button>
-            <button id="nav-ai-btn" onclick="toggleAiTrainingPanel()" style="background: #8b5cf6; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; gap: 5px;">🧠 AI Training</button>
-            <button id="nav-ads-btn" onclick="toggleAdsPanel()" style="background: #3b82f6; color: white; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; gap: 6px;">🎯 Meta Ads</button>
-            <button id="nav-bulk-btn" onclick="toggleBulkPanel()" style="background: #10b981; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; gap: 5px;">📣 Bulk Send</button>
-            <button id="theme-toggle-btn" onclick="toggleDarkMode()" style="background: transparent; border: none; color: #a1a1aa; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; transition: color 0.2s;" title="Toggle Dark Mode">
-                <svg xmlns="http://www.w3.org/2000/svg" id="theme-icon" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 22px; height: 22px;">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-                </svg>
-            </button>
-            <button id="enable-notif-btn" onclick="requestAppNotifications()" style="display: none; background: #f59e0b; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.85rem; align-items: center; gap: 4px;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
-            <button id="logout-btn" onclick="logoutAdmin()" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Lock Admin Dashboard">🔒</button>
-            <span class="stat-badge hot-badge">🔥 <span id="hot-count">0</span> HOT</span>
+        <div class="stats" style="display: flex; align-items: center; gap: 8px; position: relative;">
             <span class="stat-badge">Total: <span id="total-count">0</span></span>
+            <span class="stat-badge hot-badge">🔥 <span id="hot-count">0</span> HOT</span>
+            <button id="enable-notif-btn" onclick="requestAppNotifications()" style="display: none; background: #f59e0b; color: white; border: none; padding: 5px 9px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.8rem; align-items: center; gap: 4px;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
+            <button id="nav-more-btn" onclick="toggleNavMoreMenu(undefined, event)" style="margin-left: auto; background: #334155; color: white; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Menu">⋮</button>
+            <div id="nav-more-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 0; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.35); min-width: 240px; z-index: 99999; overflow: hidden; flex-direction: column;">
+                <button onclick="exportLeadsToExcel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export Excel</button>
+                <button onclick="toggleAiTrainingPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🧠 AI Training</button>
+                <button onclick="toggleAdsPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🎯 Meta Ads</button>
+                <button onclick="toggleBulkPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📣 Bulk Send</button>
+            </div>
         </div>
+        <script>
+            function toggleNavMoreMenu(forceState, e) {
+                if (e) e.stopPropagation();
+                const menu = document.getElementById('nav-more-dropdown');
+                if (!menu) return;
+                const isHidden = window.getComputedStyle(menu).display === 'none';
+                const show = forceState !== undefined ? forceState : isHidden;
+                menu.style.display = show ? 'flex' : 'none';
+            }
+            document.addEventListener('click', function (e) {
+                if (!e.target.closest('#nav-more-btn') && !e.target.closest('#nav-more-dropdown')) {
+                    const menu = document.getElementById('nav-more-dropdown');
+                    if (menu) menu.style.display = 'none';
+                }
+            });
+        </script>
     </header>
 
     <main class="dashboard">
