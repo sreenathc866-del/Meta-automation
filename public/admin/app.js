@@ -424,6 +424,7 @@ function switchMainPanel(panelName) {
     const emptyState = document.getElementById('empty-state');
     const bulkPanel = document.getElementById('bulk-panel');
     const adsPanel = document.getElementById('ads-panel');
+    const aiTrainingPanel = document.getElementById('ai-training-panel');
 
     const isMobile = window.innerWidth <= 768;
 
@@ -432,9 +433,10 @@ function switchMainPanel(panelName) {
     if (emptyState) emptyState.style.setProperty('display', (!isMobile && panelName === 'empty') ? 'flex' : 'none', 'important');
     if (bulkPanel) bulkPanel.style.setProperty('display', panelName === 'bulk' ? 'flex' : 'none', 'important');
     if (adsPanel) adsPanel.style.setProperty('display', panelName === 'ads' ? 'flex' : 'none', 'important');
+    if (aiTrainingPanel) aiTrainingPanel.style.setProperty('display', panelName === 'ai-training' ? 'flex' : 'none', 'important');
 
-    // Toggle body class so mobile hides the top navbar when viewing a chat, bulk, or ads panel
-    if (panelName === 'detail' || panelName === 'bulk' || panelName === 'ads') {
+    // Toggle body class so mobile hides the top navbar when viewing a chat, bulk, ads, or ai-training panel
+    if (panelName === 'detail' || panelName === 'bulk' || panelName === 'ads' || panelName === 'ai-training') {
         document.body.classList.add('in-chat-view');
     } else {
         document.body.classList.remove('in-chat-view');
@@ -2573,6 +2575,307 @@ function exportLeadsToExcel() {
     }
 }
 
+// ============================================
+// AI Training Studio Logic (Separate File Profiles)
+// ============================================
+let aiProfilesCache = [];
+let currentActiveAiProfileId = null;
+
+function toggleAiTrainingPanel() {
+    const panel = document.getElementById('ai-training-panel');
+    if (!panel) return;
+    const isVisible = panel.style.display === 'flex';
+    if (isVisible) {
+        hideAiTrainingPanel();
+    } else {
+        showAiTrainingPanel();
+    }
+}
+
+function showAiTrainingPanel() {
+    switchMainPanel('ai-training');
+    fetchAiProfiles();
+}
+
+function hideAiTrainingPanel() {
+    if (currentLeadId) {
+        switchMainPanel('detail');
+    } else {
+        switchMainPanel('empty');
+    }
+}
+
+async function fetchAiProfiles() {
+    try {
+        const res = await fetch('/api/admin/ai-profiles');
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to load AI profiles');
+
+        aiProfilesCache = data.profiles || [];
+        currentActiveAiProfileId = data.activeProfileId || null;
+        renderAiProfiles();
+
+        // Load active profile (or first profile) into editor if editor is empty
+        const idInput = document.getElementById('ai-prof-id');
+        if (idInput && !idInput.value && aiProfilesCache.length > 0) {
+            const target = aiProfilesCache.find(p => p.id === currentActiveAiProfileId) || aiProfilesCache[0];
+            editAiProfile(target.id);
+        }
+    } catch (err) {
+        console.error('Error fetching AI profiles:', err);
+        const listEl = document.getElementById('ai-profiles-list');
+        if (listEl) listEl.innerHTML = `<div style="color:#ef4444;font-size:0.85rem;">Error: ${err.message}</div>`;
+    }
+}
+
+function renderAiProfiles() {
+    const listEl = document.getElementById('ai-profiles-list');
+    const bannerEl = document.getElementById('ai-active-status-banner');
+    if (!listEl) return;
+
+    const activeProf = aiProfilesCache.find(p => p.id === currentActiveAiProfileId);
+    if (bannerEl) {
+        if (activeProf) {
+            bannerEl.innerHTML = `<span style="color:#10b981;font-weight:700;">🟢 Active AI: ${activeProf.name}</span> <span style="opacity:0.75;">(${activeProf.fileName})</span>`;
+        } else {
+            bannerEl.innerHTML = `<span style="color:#f59e0b;font-weight:700;">⏸️ All AI Training Profiles Paused</span> (AI auto-reply is paused)`;
+        }
+    }
+
+    if (aiProfilesCache.length === 0) {
+        listEl.innerHTML = `<div style="color:var(--text-secondary);font-size:0.85rem;">No saved training files yet. Click "+ New Training File" to create one.</div>`;
+        return;
+    }
+
+    listEl.innerHTML = '';
+    aiProfilesCache.forEach(p => {
+        const isActive = p.id === currentActiveAiProfileId;
+        const card = document.createElement('div');
+        card.style.cssText = `
+            padding: 12px;
+            border-radius: 8px;
+            border: 1.5px solid ${isActive ? '#10b981' : 'var(--border-color)'};
+            background: ${isActive ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-primary)'};
+        `;
+        const safeId = String(p.id).replace(/'/g, "\\'");
+        card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div>
+                    <div style="font-weight:700;font-size:0.95rem;color:var(--text-primary);">${p.name}</div>
+                    <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px;">📄 File: <code>${p.fileName}</code></div>
+                    ${p.description ? `<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">${p.description}</div>` : ''}
+                </div>
+                <span style="font-size:0.72rem;font-weight:700;padding:3px 8px;border-radius:12px;white-space:nowrap;background:${isActive ? '#dcfce7' : '#fef3c7'};color:${isActive ? '#15803d' : '#b45309'};">
+                    ${isActive ? '● ACTIVE' : '⏸ PAUSED'}
+                </span>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                ${isActive
+                    ? `<button onclick="pauseAllAiProfiles()" style="background:#f59e0b;color:white;border:none;padding:5px 11px;border-radius:5px;cursor:pointer;font-size:0.78rem;font-weight:700;">⏸ Pause</button>`
+                    : `<button onclick="activateAiProfile('${safeId}')" style="background:#10b981;color:white;border:none;padding:5px 11px;border-radius:5px;cursor:pointer;font-size:0.78rem;font-weight:700;">▶ Resume / Activate</button>`
+                }
+                <button onclick="editAiProfile('${safeId}')" style="background:#3b82f6;color:white;border:none;padding:5px 11px;border-radius:5px;cursor:pointer;font-size:0.78rem;font-weight:600;">✏️ Edit</button>
+                <button onclick="deleteAiProfile('${safeId}')" style="background:transparent;color:#ef4444;border:1px solid #fca5a5;padding:5px 10px;border-radius:5px;cursor:pointer;font-size:0.78rem;font-weight:600;">🗑️ Delete</button>
+            </div>
+        `;
+        listEl.appendChild(card);
+    });
+}
+
+function editAiProfile(profileId) {
+    const p = aiProfilesCache.find(item => item.id === profileId);
+    if (!p) return;
+    document.getElementById('ai-editor-title').innerText = `Editing: ${p.name} (${p.fileName})`;
+    document.getElementById('ai-prof-id').value = p.id;
+    document.getElementById('ai-prof-name').value = p.name || '';
+    document.getElementById('ai-prof-business').value = p.businessName || '';
+    document.getElementById('ai-prof-desc').value = p.description || '';
+    document.getElementById('ai-prof-photos').checked = Boolean(p.sendSamplePhotos);
+    document.getElementById('ai-prof-sample-images').value = JSON.stringify(p.sampleImages || []);
+    document.getElementById('ai-prof-instructions').value = p.instructions || '';
+}
+
+function startNewAiProfile() {
+    document.getElementById('ai-editor-title').innerText = 'Create New AI Training File';
+    document.getElementById('ai-prof-id').value = '';
+    document.getElementById('ai-prof-name').value = '';
+    document.getElementById('ai-prof-business').value = '';
+    document.getElementById('ai-prof-desc').value = '';
+    document.getElementById('ai-prof-photos').checked = false;
+    document.getElementById('ai-prof-sample-images').value = '[]';
+    document.getElementById('ai-prof-instructions').value = `You are a real, skilled human sales consultant chatting on WhatsApp.
+Keep messages short (1 to 3 sentences), friendly, and natural.
+Match the customer's language (English or Malayalam/Manglish).
+NO EMOJIS.
+
+YOUR SERVICE / PRODUCT:
+- Explain what we offer clearly.
+- Ask what the customer needs before sharing pricing.
+
+PRICING & CLOSING:
+- Share pricing only when they ask.
+- When they are ready to start, mark as HOT.`;
+}
+
+async function generateAiTraining() {
+    const detailsEl = document.getElementById('ai-gen-details');
+    const photosEl = document.getElementById('ai-gen-photos');
+    const btn = document.getElementById('ai-gen-btn');
+
+    const companyDetails = (detailsEl?.value || '').trim();
+    const files = photosEl?.files || [];
+
+    if (!companyDetails && files.length === 0) {
+        alert('Please enter your company details or upload at least one photo/brochure.');
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = '✨ Generating Training...';
+    }
+
+    try {
+        const formData = new FormData();
+        formData.append('companyDetails', companyDetails);
+        for (let i = 0; i < files.length; i++) {
+            formData.append('photos', files[i]);
+        }
+
+        const res = await fetch('/api/admin/ai-profiles/generate', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!data.success || !data.generated) {
+            throw new Error(data.error || 'Failed to generate AI training');
+        }
+
+        const g = data.generated;
+        const uploadedUrls = data.uploadedImageUrls || [];
+
+        document.getElementById('ai-editor-title').innerText = `Generated: ${g.name} (Unsaved — Click Save)`;
+        document.getElementById('ai-prof-id').value = '';
+        document.getElementById('ai-prof-name').value = g.name || '';
+        document.getElementById('ai-prof-business').value = g.businessName || '';
+        document.getElementById('ai-prof-desc').value = g.description || '';
+        document.getElementById('ai-prof-instructions').value = g.instructions || '';
+        document.getElementById('ai-prof-sample-images').value = JSON.stringify(uploadedUrls);
+        document.getElementById('ai-prof-photos').checked = uploadedUrls.length > 0;
+
+        alert('AI training generated! Review it on the right and click "Save & Activate" to save it to its own file.');
+    } catch (err) {
+        alert('Generation failed: ' + err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = '✨ Generate AI Training';
+        }
+    }
+}
+
+async function saveAiProfile(activate) {
+    const id = document.getElementById('ai-prof-id').value.trim();
+    const name = document.getElementById('ai-prof-name').value.trim();
+    const businessName = document.getElementById('ai-prof-business').value.trim();
+    const description = document.getElementById('ai-prof-desc').value.trim();
+    const sendSamplePhotos = document.getElementById('ai-prof-photos').checked;
+    const instructions = document.getElementById('ai-prof-instructions').value.trim();
+    let sampleImages = undefined;
+    try {
+        const rawImgs = document.getElementById('ai-prof-sample-images').value;
+        if (rawImgs) sampleImages = JSON.parse(rawImgs);
+    } catch (e) {}
+
+    if (!name || !instructions) {
+        alert('Please enter both Profile Name and AI Training Instructions.');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/admin/ai-profiles', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, name, businessName, description, sendSamplePhotos, sampleImages, instructions, activate })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to save profile');
+
+        aiProfilesCache = data.profiles || [];
+        currentActiveAiProfileId = data.activeProfileId || null;
+        if (data.profile) {
+            document.getElementById('ai-prof-id').value = data.profile.id;
+            document.getElementById('ai-editor-title').innerText = `Editing: ${data.profile.name} (${data.profile.fileName})`;
+        }
+        renderAiProfiles();
+        alert(activate ? `Saved to ${data.profile.fileName} and activated!` : `Saved to ${data.profile.fileName}!`);
+    } catch (err) {
+        alert('Save failed: ' + err.message);
+    }
+}
+
+async function activateAiProfile(profileId) {
+    try {
+        const res = await fetch('/api/admin/ai-profiles/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profileId })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to activate profile');
+        aiProfilesCache = data.profiles || [];
+        currentActiveAiProfileId = data.activeProfileId || null;
+        renderAiProfiles();
+    } catch (err) {
+        alert('Activation failed: ' + err.message);
+    }
+}
+
+async function pauseAllAiProfiles() {
+    try {
+        const res = await fetch('/api/admin/ai-profiles/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profileId: null })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to pause AI');
+        aiProfilesCache = data.profiles || [];
+        currentActiveAiProfileId = null;
+        renderAiProfiles();
+    } catch (err) {
+        alert('Pause failed: ' + err.message);
+    }
+}
+
+async function deleteAiProfile(profileId) {
+    if (!confirm('Delete this saved AI training file? This cannot be undone.')) return;
+    try {
+        const safeId = encodeURIComponent(profileId);
+        const res = await fetch(`/api/admin/ai-profiles/${safeId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Delete failed');
+        aiProfilesCache = data.profiles || [];
+        currentActiveAiProfileId = data.activeProfileId || null;
+        if (document.getElementById('ai-prof-id').value === profileId) {
+            startNewAiProfile();
+        }
+        renderAiProfiles();
+    } catch (err) {
+        alert('Delete failed: ' + err.message);
+    }
+}
+
+window.toggleAiTrainingPanel = toggleAiTrainingPanel;
+window.showAiTrainingPanel = showAiTrainingPanel;
+window.hideAiTrainingPanel = hideAiTrainingPanel;
+window.editAiProfile = editAiProfile;
+window.startNewAiProfile = startNewAiProfile;
+window.generateAiTraining = generateAiTraining;
+window.saveAiProfile = saveAiProfile;
+window.activateAiProfile = activateAiProfile;
+window.pauseAllAiProfiles = pauseAllAiProfiles;
+window.deleteAiProfile = deleteAiProfile;
 window.exportLeadsToExcel = exportLeadsToExcel;
 window.showAdsPanel = showAdsPanel;
 window.hideAdsPanel = hideAdsPanel;

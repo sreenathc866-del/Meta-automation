@@ -931,6 +931,92 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
 });
 
 // ============================================
+// AI Training Profiles API (Separate File per Profile)
+// ============================================
+const aiProfilesService = require('./src/services/ai-profiles');
+const { generateTrainingProfile } = require('./src/ai/training-generator');
+
+app.get('/api/admin/ai-profiles', (req, res) => {
+  try {
+    const data = aiProfilesService.listProfiles();
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/ai-profiles/generate', upload.array('photos', 5), async (req, res) => {
+  try {
+    const companyDetails = (req.body.companyDetails || '').trim();
+    const files = req.files || [];
+
+    if (!companyDetails && files.length === 0) {
+      return res.status(400).json({ error: 'Please enter company details or upload at least one photo/brochure.' });
+    }
+
+    // Save uploaded photos locally so they can also be used as sample photos
+    const uploadDir = path.join(__dirname, 'public/uploads/ai_profiles');
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    }
+
+    const uploadedImageUrls = [];
+    for (const file of files) {
+      const safeName = `${Date.now()}-${(file.originalname || 'photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      fs.writeFileSync(path.join(uploadDir, safeName), file.buffer);
+      uploadedImageUrls.push(`/uploads/ai_profiles/${safeName}`);
+    }
+
+    const generated = await generateTrainingProfile(companyDetails, files);
+    res.json({ success: true, generated, uploadedImageUrls });
+  } catch (err) {
+    console.error('[AI Training Generate Error]:', err);
+    res.status(500).json({ error: err.message || 'Failed to generate AI training.' });
+  }
+});
+
+app.post('/api/admin/ai-profiles', (req, res) => {
+  try {
+    const { id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, activate } = req.body;
+    if (!name || !instructions) {
+      return res.status(400).json({ error: 'Profile name and training instructions are required.' });
+    }
+    const saved = aiProfilesService.saveProfile({
+      id,
+      name,
+      businessName,
+      description,
+      instructions,
+      sendSamplePhotos: Boolean(sendSamplePhotos),
+      sampleImages: Array.isArray(sampleImages) ? sampleImages : undefined,
+      activate: Boolean(activate)
+    });
+    res.json({ success: true, profile: saved, ...aiProfilesService.listProfiles() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/ai-profiles/activate', (req, res) => {
+  try {
+    const { profileId } = req.body; // null or '' pauses all
+    const activeId = aiProfilesService.setActiveProfile(profileId || null);
+    res.json({ success: true, activeProfileId: activeId, ...aiProfilesService.listProfiles() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/ai-profiles/:id', (req, res) => {
+  try {
+    aiProfilesService.deleteProfile(req.params.id);
+    res.json({ success: true, ...aiProfilesService.listProfiles() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ============================================
 // WebSocket Routing
 // ============================================
 server.on('upgrade', (request, socket, head) => {
