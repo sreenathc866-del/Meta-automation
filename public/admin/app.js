@@ -1311,6 +1311,9 @@ async function fetchConnectedAccounts() {
             if (connectedAdAccounts.length > 0) {
                 const acc = connectedAdAccounts[0];
                 document.getElementById('connected-ad-account').innerText = `${acc.name} (${acc.account_id})`;
+                if (acc.min_daily_budget) {
+                    applyMetaMinBudget(acc.min_daily_budget);
+                }
 
                 // Dynamically update Top Up link to direct ad account billing hub
                 const topUpBtn = document.getElementById('top-up-billing-btn');
@@ -1937,8 +1940,24 @@ function toggleEndDateUI(show) {
     }
 }
 
+let metaMinDailyBudget = 94;
+
+function applyMetaMinBudget(minPaise) {
+    if (minPaise && Number(minPaise) > 0) {
+        metaMinDailyBudget = Math.ceil(Number(minPaise) / 100);
+    }
+    const slider = document.getElementById('camp-budget-slider');
+    const input = document.getElementById('camp-budget');
+    const minLabel = document.getElementById('budget-min-label');
+    const minInfo = document.getElementById('budget-min-info');
+    if (slider) slider.min = metaMinDailyBudget;
+    if (input) input.min = metaMinDailyBudget;
+    if (minLabel) minLabel.innerText = `Min: ₹${metaMinDailyBudget}.00`;
+    if (minInfo) minInfo.innerText = `ℹ️ ₹${metaMinDailyBudget}.00 is Meta's minimum daily budget for your ad account.`;
+}
+
 function onBudgetChange(val) {
-    const num = Math.max(191, Math.round(Number(val) || 191));
+    const num = Math.max(metaMinDailyBudget, Math.round(Number(val) || metaMinDailyBudget));
     const budgetSlider = document.getElementById('camp-budget-slider');
     const budgetInput = document.getElementById('camp-budget');
     const budgetDisplay = document.getElementById('budget-display');
@@ -2038,7 +2057,7 @@ function renderAiVariations(variations) {
 
 function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
-    const headline = document.getElementById('camp-headline').value || 'Chat with Oqulix Specialists';
+    const headline = document.getElementById('camp-headline').value || 'Chat with Street Talks';
     const description = document.getElementById('camp-description').value || 'Instant responses on WhatsApp';
     const imageUrl = uploadedAdImagePublicUrl || document.getElementById('camp-image-url').value;
 
