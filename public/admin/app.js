@@ -2895,6 +2895,95 @@ window.saveAiProfile = saveAiProfile;
 window.activateAiProfile = activateAiProfile;
 window.pauseAllAiProfiles = pauseAllAiProfiles;
 window.deleteAiProfile = deleteAiProfile;
+let selectedInterestsList = [];
+let interestSearchTimer = null;
+
+function renderSelectedInterests() {
+    const chipsEl = document.getElementById('selected-interests-chips');
+    const hiddenEl = document.getElementById('camp-interests');
+    if (hiddenEl) {
+        hiddenEl.value = selectedInterestsList.map(i => i.name).join(', ');
+    }
+    if (!chipsEl) return;
+    chipsEl.innerHTML = '';
+    selectedInterestsList.forEach(item => {
+        const chip = document.createElement('span');
+        chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:4px 10px;border-radius:16px;font-size:0.78rem;font-weight:600;';
+        chip.innerHTML = `${item.name} <button type="button" onclick="removeSelectedInterest('${String(item.id).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#1d4ed8;cursor:pointer;font-weight:700;font-size:0.9rem;padding:0;line-height:1;">×</button>`;
+        chipsEl.appendChild(chip);
+    });
+}
+
+function addSelectedInterest(id, name) {
+    if (!selectedInterestsList.some(i => String(i.id) === String(id))) {
+        selectedInterestsList.push({ id, name });
+        renderSelectedInterests();
+    }
+    const input = document.getElementById('camp-interest-search');
+    const dropdown = document.getElementById('interest-suggestions-dropdown');
+    if (input) input.value = '';
+    if (dropdown) dropdown.style.display = 'none';
+}
+
+function removeSelectedInterest(id) {
+    selectedInterestsList = selectedInterestsList.filter(i => String(i.id) !== String(id));
+    renderSelectedInterests();
+}
+
+(function initInterestAutocomplete() {
+    const setup = () => {
+        const input = document.getElementById('camp-interest-search');
+        const dropdown = document.getElementById('interest-suggestions-dropdown');
+        if (!input || !dropdown) return;
+
+        input.addEventListener('input', () => {
+            const q = input.value.trim();
+            clearTimeout(interestSearchTimer);
+            if (q.length < 2) {
+                dropdown.style.display = 'none';
+                return;
+            }
+            interestSearchTimer = setTimeout(async () => {
+                try {
+                    const res = await fetch(`/api/ads/targeting/search?type=adinterest&q=${encodeURIComponent(q)}`);
+                    const data = await res.json();
+                    const items = data.data || [];
+                    if (items.length === 0) {
+                        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">No Meta interests found for "${q}"</div>`;
+                        dropdown.style.display = 'block';
+                        return;
+                    }
+                    dropdown.innerHTML = items.slice(0, 10).map(item => {
+                        const safeId = String(item.id).replace(/'/g, "\\'");
+                        const safeName = String(item.name).replace(/'/g, "\\'");
+                        const sizeText = item.audience_size_upper_bound ? `Size: ~${Number(item.audience_size_upper_bound).toLocaleString()}` : '';
+                        return `<div onclick="addSelectedInterest('${safeId}', '${safeName}')" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;font-size:0.84rem;" onmouseover="this.style.background='var(--bg-primary)'" onmouseout="this.style.background='transparent'">
+                            <span style="font-weight:600;">${item.name}</span>
+                            <span style="font-size:0.72rem;color:var(--text-secondary);">${sizeText}</span>
+                        </div>`;
+                    }).join('');
+                    dropdown.style.display = 'block';
+                } catch (err) {
+                    dropdown.style.display = 'none';
+                }
+            }, 300);
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#camp-interest-search') && !e.target.closest('#interest-suggestions-dropdown')) {
+                dropdown.style.display = 'none';
+            }
+        });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', setup);
+    } else {
+        setup();
+    }
+})();
+
+window.addSelectedInterest = addSelectedInterest;
+window.removeSelectedInterest = removeSelectedInterest;
 window.exportLeadsToExcel = exportLeadsToExcel;
 window.showAdsPanel = showAdsPanel;
 window.hideAdsPanel = hideAdsPanel;

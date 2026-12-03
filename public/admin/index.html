@@ -817,9 +817,12 @@
                         </div>
 
                         <!-- Interest Targeting -->
-                        <div>
+                        <div style="position: relative;">
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Interests & Demographics)</label>
-                            <input type="text" id="camp-interests" placeholder="e.g. Furniture, Interior design, Home improvement, Living room sofa" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;">
+                            <div id="selected-interests-chips" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;"></div>
+                            <input type="text" id="camp-interest-search" placeholder="Search Meta interests (e.g. Small business, Web design, Marketing)..." autocomplete="off" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
+                            <input type="hidden" id="camp-interests" value="">
+                            <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); max-height: 220px; overflow-y: auto; margin-top: 4px;"></div>
                         </div>
                     </div>
                 </div>
@@ -1104,7 +1107,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=36"></script>
+    <script src="app.js?v=37"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
