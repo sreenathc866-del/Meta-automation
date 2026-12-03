@@ -323,7 +323,7 @@ async function getLiveCampaigns(adAccountId) {
 }
 
 /**
- * Update Campaign Status (ACTIVE, PAUSED)
+ * Update Campaign Status (ACTIVE, PAUSED) along with its Ad Sets and Ads
  */
 async function updateCampaignStatus(campaignId, status) {
   const token = getMetaAccessToken();
@@ -332,6 +332,30 @@ async function updateCampaignStatus(campaignId, status) {
     { status: status },
     { params: { access_token: token } }
   );
+
+  // Also update all child Ad Sets and Ads so Meta actually delivers when resumed
+  try {
+    const childrenRes = await axios.get(`${GRAPH_BASE_URL}/${campaignId}`, {
+      params: {
+        fields: 'adsets{id},ads{id}',
+        access_token: token
+      }
+    });
+    const adsets = childrenRes.data?.adsets?.data || [];
+    const ads = childrenRes.data?.ads?.data || [];
+
+    await Promise.all([
+      ...adsets.map(as =>
+        axios.post(`${GRAPH_BASE_URL}/${as.id}`, { status }, { params: { access_token: token } }).catch(() => {})
+      ),
+      ...ads.map(ad =>
+        axios.post(`${GRAPH_BASE_URL}/${ad.id}`, { status }, { params: { access_token: token } }).catch(() => {})
+      )
+    ]);
+  } catch (childErr) {
+    console.warn('[Meta Ads] Warning updating child adsets/ads status:', childErr.message);
+  }
+
   return response.data;
 }
 

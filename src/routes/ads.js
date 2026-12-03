@@ -450,14 +450,25 @@ router.post('/campaigns/:id/status', async (req, res) => {
 router.get('/campaigns/:id/insights', async (req, res) => {
   try {
     const { id } = req.params;
-    const campDoc = await db.collection('ad_campaigns').doc(id).get();
-    if (!campDoc.exists) return res.status(404).json({ error: 'Campaign not found' });
-    const c = campDoc.data();
+    let metaCampaignId = id;
+    let c = {};
+
+    try {
+      const campDoc = await db.collection('ad_campaigns').doc(id).get();
+      if (campDoc.exists) {
+        c = campDoc.data();
+        if (c.meta_campaign_id) {
+          metaCampaignId = c.meta_campaign_id;
+        }
+      }
+    } catch (dbErr) {
+      console.warn('[Ads Insights] Firestore lookup skipped:', dbErr.message);
+    }
 
     let metaInsights = null;
-    if (c.meta_campaign_id) {
+    if (metaCampaignId) {
       try {
-        metaInsights = await metaAdsService.getCampaignInsights(c.meta_campaign_id);
+        metaInsights = await metaAdsService.getCampaignInsights(metaCampaignId);
       } catch (e) {
         console.warn('Meta Insights warning:', e.message);
       }
