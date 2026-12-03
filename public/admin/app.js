@@ -2408,26 +2408,79 @@ async function toggleCampaignStatus(id, newStatus, btn) {
     }
 }
 
+function closeInsightsModal() {
+    const modal = document.getElementById('insights-modal');
+    if (modal) modal.style.display = 'none';
+}
+
 async function viewCampaignInsights(id) {
     if (!id) return;
+    const modal = document.getElementById('insights-modal');
+    const titleEl = document.getElementById('insights-modal-title');
+    const bodyEl = document.getElementById('insights-modal-body');
+    const refreshBtn = document.getElementById('insights-refresh-btn');
+
+    const cachedCamp = (allCampaignsCache || []).find(c => String(c.meta_campaign_id || c.id) === String(id));
+    const campName = cachedCamp?.name || 'Meta Campaign';
+
+    if (titleEl) titleEl.innerText = `📊 ${campName}`;
+    if (bodyEl) bodyEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-secondary);">Fetching live Meta insights...</div>`;
+    if (modal) modal.style.display = 'flex';
+    if (refreshBtn) refreshBtn.onclick = () => viewCampaignInsights(id);
+
     try {
         const safeId = encodeURIComponent(String(id).trim());
         const res = await fetch(`/api/ads/campaigns/${safeId}/insights`);
         const data = await res.json();
-        if (data.success) {
-            const ins = data.metaInsights;
-            alert(`📊 Performance Insights for "${data.campaign.name}":\n\n` +
-                  `• Total Spend: $${ins.spend || '0.00'}\n` +
-                  `• Impressions: ${ins.impressions || '0'}\n` +
-                  `• Reach: ${ins.reach || '0'}\n` +
-                  `• Clicks: ${ins.clicks || '0'}\n` +
-                  `• Cost per Click (CPC): $${ins.cpc || '0.00'}\n` +
-                  `• Attributed CRM WhatsApp / Lead Inquiries: ${data.attributedLeadsCount || 0}`);
-        } else {
-            alert('Failed to fetch insights: ' + data.error);
-        }
+        if (!data.success) throw new Error(data.error || 'Failed to load insights');
+
+        const ins = data.metaInsights || {};
+        const spend = Number(ins.spend || 0).toFixed(2);
+        const impressions = Number(ins.impressions || 0).toLocaleString();
+        const reach = Number(ins.reach || 0).toLocaleString();
+        const clicks = Number(ins.clicks || 0).toLocaleString();
+        const cpc = Number(ins.cpc || 0).toFixed(2);
+        const leads = Number(data.attributedLeadsCount || 0).toLocaleString();
+
+        const isZero = Number(ins.impressions || 0) === 0 && Number(ins.spend || 0) === 0;
+
+        bodyEl.innerHTML = `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
+                <div style="padding:12px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:#d97706;">💰 Total Spend</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${spend}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">Amount spent so far</div>
+                </div>
+                <div style="padding:12px;border-radius:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:#2563eb;">👀 Impressions</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${impressions}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">Times ad was shown</div>
+                </div>
+                <div style="padding:12px;border-radius:8px;background:rgba(139,92,246,0.1);border:1px solid rgba(139,92,246,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:#7c3aed;">👥 Reach</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${reach}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">Unique people reached</div>
+                </div>
+                <div style="padding:12px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:#059669;">👆 Clicks</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${clicks}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">People who tapped ad</div>
+                </div>
+                <div style="padding:12px;border-radius:8px;background:rgba(37,211,102,0.1);border:1px solid rgba(37,211,102,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:#16a34a;">💬 WhatsApp Leads</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${leads}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">Inquiries in your CRM</div>
+                </div>
+                <div style="padding:12px;border-radius:8px;background:rgba(107,114,128,0.1);border:1px solid rgba(107,114,128,0.3);">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);">📊 Cost / Click</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${cpc}</div>
+                    <div style="font-size:0.7rem;color:var(--text-secondary);">Average cost per tap</div>
+                </div>
+            </div>
+            ${isZero ? `<div style="margin-top:12px;padding:10px 12px;border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);font-size:0.78rem;color:var(--text-secondary);">ℹ️ <b>No delivery yet:</b> New campaigns take 15–30 minutes after going ACTIVE for Meta to start reporting impressions and spend.</div>` : ''}
+        `;
     } catch (err) {
-        alert('Error: ' + err.message);
+        if (bodyEl) bodyEl.innerHTML = `<div style="color:#ef4444;padding:1rem;text-align:center;">Failed to fetch insights: ${err.message}</div>`;
     }
 }
 
@@ -3053,6 +3106,7 @@ window.approveCampaign = approveCampaign;
 window.deleteCampaignDraft = deleteCampaignDraft;
 window.publishCampaign = publishCampaign;
 window.toggleCampaignStatus = toggleCampaignStatus;
+window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;
 window.toggleAi = toggleAi;
 window.toggleBulkPanel = toggleBulkPanel;
