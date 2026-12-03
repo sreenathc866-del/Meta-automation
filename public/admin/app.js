@@ -3118,6 +3118,39 @@ window.approveCampaign = approveCampaign;
 window.deleteCampaignDraft = deleteCampaignDraft;
 window.publishCampaign = publishCampaign;
 window.toggleCampaignStatus = toggleCampaignStatus;
+function initNotificationButton() {
+    const btn = document.getElementById('enable-notif-btn');
+    if (!btn) return;
+    if ('Notification' in window && Notification.permission === 'default') {
+        btn.style.display = 'inline-flex';
+    } else {
+        btn.style.display = 'none';
+    }
+}
+
+async function requestAppNotifications() {
+    if (!('Notification' in window)) return;
+    try {
+        const perm = await Notification.requestPermission();
+        const btn = document.getElementById('enable-notif-btn');
+        if (btn && perm !== 'default') {
+            btn.style.display = 'none';
+        }
+        if (perm === 'granted') {
+            renderLeads(); // Immediately apply app icon badge
+        }
+    } catch (err) {
+        console.warn('Notification permission error:', err);
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initNotificationButton);
+} else {
+    initNotificationButton();
+}
+
+window.requestAppNotifications = requestAppNotifications;
 window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;
 window.toggleAi = toggleAi;
