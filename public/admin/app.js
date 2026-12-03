@@ -1605,7 +1605,8 @@ function renderCampaignsTable() {
 let audienceMap = null;
 let audienceMarker = null;
 let audienceCircle = null;
-let selectedLocationData = null; // No default location pinned initially
+let selectedLocationData = null; // Currently focused location on map
+let selectedLocations = []; // Multiple selected locations
 let locationSearchTimeout = null;
 
 function openNewCampaignModal() {
@@ -1634,9 +1635,62 @@ function openNewCampaignModal() {
     populateWhatsAppNumbers();
 }
 
+function renderLocationChips() {
+    const container = document.getElementById('selected-locations-container');
+    if (!container) return;
+    container.innerHTML = '';
+
+    selectedLocations.forEach((loc, idx) => {
+        const chip = document.createElement('div');
+        chip.style.cssText = 'display: inline-flex; align-items: center; gap: 8px; background: #2563eb; color: white; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;';
+        chip.innerHTML = `
+            <span onclick="focusLocationOnMap(${idx})">📍 ${loc.name}</span>
+            <span style="font-size: 0.75rem; background: rgba(255,255,255,0.25); color: white; border-radius: 10px; padding: 2px 8px;">+${loc.radiusKm} km</span>
+            <button type="button" onclick="removeLocationChip(${idx})" style="background: none; border: none; color: white; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px;">✖</button>
+        `;
+        container.appendChild(chip);
+    });
+
+    const hiddenLocs = document.getElementById('camp-locations');
+    if (hiddenLocs) {
+        hiddenLocs.value = selectedLocations.length > 0 ? selectedLocations.map(l => l.name).join(', ') : 'India';
+    }
+}
+
+function focusLocationOnMap(idx) {
+    if (!selectedLocations[idx]) return;
+    selectedLocationData = selectedLocations[idx];
+    const slider = document.getElementById('camp-radius-slider');
+    const display = document.getElementById('radius-val-display');
+    if (slider) slider.value = selectedLocationData.radiusKm;
+    if (display) display.innerText = selectedLocationData.radiusKm;
+    if (audienceMap) {
+        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 10);
+        if (audienceMarker) {
+            audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
+            audienceMarker.setPopupContent(`<b>${selectedLocationData.name}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`).openPopup();
+        }
+        if (audienceCircle) {
+            audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
+            audienceCircle.setRadius(selectedLocationData.radiusKm * 1000);
+        }
+    }
+}
+
+function removeLocationChip(idx) {
+    selectedLocations.splice(idx, 1);
+    renderLocationChips();
+    if (selectedLocations.length === 0) {
+        clearSelectedLocation();
+    } else {
+        focusLocationOnMap(selectedLocations.length - 1);
+    }
+}
+
 function clearSelectedLocation() {
     selectedLocationData = null;
-    document.getElementById('location-chip').style.display = 'none';
+    selectedLocations = [];
+    renderLocationChips();
     document.getElementById('no-location-msg').style.display = 'block';
     document.getElementById('map-wrapper').style.display = 'none';
     document.getElementById('camp-locations').value = 'India';
@@ -1685,6 +1739,7 @@ function updateAudienceRadius(km) {
     const radiusNum = parseInt(km, 10);
     if (selectedLocationData) {
         selectedLocationData.radiusKm = radiusNum;
+        renderLocationChips();
     }
     
     document.getElementById('radius-val-display').innerText = radiusNum;
@@ -1772,17 +1827,19 @@ async function selectLocation(fullName, locObj) {
     document.getElementById('camp-location-search').value = '';
     
     const radius = parseInt(document.getElementById('camp-radius-slider')?.value || 40, 10);
-    selectedLocationData = {
+    const newLoc = {
         name: fullName,
         lat: 10.0,
         lon: 76.0,
         radiusKm: radius
     };
 
-    document.getElementById('camp-locations').value = fullName;
-    document.getElementById('chip-text').innerText = `📍 ${fullName}`;
-    document.getElementById('chip-radius').innerText = radius;
-    document.getElementById('location-chip').style.display = 'inline-flex';
+    if (!selectedLocations.some(l => l.name === fullName)) {
+        selectedLocations.push(newLoc);
+    }
+    selectedLocationData = selectedLocations.find(l => l.name === fullName) || newLoc;
+
+    renderLocationChips();
     document.getElementById('no-location-msg').style.display = 'none';
 
     // Geocode coordinates via OpenStreetMap Nominatim for exact map pin
@@ -2131,16 +2188,14 @@ async function saveCampaignDraft() {
         publisher_platforms: placements === 'INSTAGRAM_ONLY' ? ['instagram'] : (placements === 'FACEBOOK_ONLY' ? ['facebook'] : ['facebook', 'instagram'])
     };
 
-    if (selectedLocationData && selectedLocationData.lat && selectedLocationData.lon) {
+    if (selectedLocations.length > 0) {
         targeting.geo_locations = {
-            custom_locations: [
-                {
-                    latitude: selectedLocationData.lat,
-                    longitude: selectedLocationData.lon,
-                    radius: selectedLocationData.radiusKm,
-                    distance_unit: 'kilometer'
-                }
-            ]
+            custom_locations: selectedLocations.map(loc => ({
+                latitude: loc.lat,
+                longitude: loc.lon,
+                radius: loc.radiusKm,
+                distance_unit: 'kilometer'
+            }))
         };
     } else {
         targeting.geo_locations = { countries: ['IN'] };
@@ -2982,6 +3037,8 @@ function removeSelectedInterest(id) {
     }
 })();
 
+window.focusLocationOnMap = focusLocationOnMap;
+window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
 window.removeSelectedInterest = removeSelectedInterest;
 window.exportLeadsToExcel = exportLeadsToExcel;
