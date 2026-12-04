@@ -887,7 +887,7 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
     let uploadMime = file.mimetype;
     let ext = path.extname(file.originalname) || '';
 
-    if (type === 'audio' && !/\.mp3$|\.m4a$/i.test(ext) && !/mpeg|mp4|aac/i.test(file.mimetype || '')) {
+    if (type === 'audio' && !/\.mp3$/i.test(ext) && !/mpeg/i.test(file.mimetype || '')) {
       try {
         const ffmpeg = require('fluent-ffmpeg');
         const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
