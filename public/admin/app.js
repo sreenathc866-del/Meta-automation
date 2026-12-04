@@ -1110,6 +1110,25 @@ async function sendAdminReply() {
 let mediaRecorder;
 let audioChunks = [];
 let isRecording = false;
+let voiceRecTimerInterval = null;
+let voiceRecSeconds = 0;
+let pendingVoiceFile = null;
+let pendingVoiceUrl = null;
+let voiceCancelRequested = false;
+
+function formatRecTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+async function toggleVoiceRecording() {
+    if (isRecording) {
+        stopAndPreviewRecording();
+    } else {
+        await startRecording();
+    }
+}
 
 async function startRecording() {
     if (!currentLeadId || isRecording) return;
@@ -1117,39 +1136,99 @@ async function startRecording() {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaRecorder = new MediaRecorder(stream);
         audioChunks = [];
+        voiceCancelRequested = false;
+        pendingVoiceFile = null;
 
         mediaRecorder.ondataavailable = (event) => {
             if (event.data.size > 0) audioChunks.push(event.data);
         };
 
-        mediaRecorder.onstop = async () => {
-            const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-            const file = new File([audioBlob], `voice-note-${Date.now()}.webm`, { type: 'audio/webm' });
-            
-            // Release microphone
+        mediaRecorder.onstop = () => {
+            clearInterval(voiceRecTimerInterval);
             stream.getTracks().forEach(track => track.stop());
-            
-            // Don't upload if it's too short (e.g., accidental click)
-            if (audioChunks.length > 0) {
-                await uploadFileToWhatsApp(file, 'audio');
+
+            if (voiceCancelRequested) {
+                voiceCancelRequested = false;
+                return;
             }
+
+            const detectedMime = mediaRecorder.mimeType || (audioChunks[0] && audioChunks[0].type) || 'audio/webm';
+            const ext = detectedMime.includes('mp4') ? 'm4a' : (detectedMime.includes('ogg') ? 'ogg' : 'webm');
+            const audioBlob = new Blob(audioChunks, { type: detectedMime });
+            pendingVoiceFile = new File([audioBlob], `voice-note-${Date.now()}.${ext}`, { type: detectedMime });
+
+            if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl);
+            pendingVoiceUrl = URL.createObjectURL(audioBlob);
+
+            const player = document.getElementById('voice-preview-player');
+            const liveBox = document.getElementById('voice-rec-live');
+            const previewBox = document.getElementById('voice-rec-preview');
+            if (player) player.src = pendingVoiceUrl;
+            if (liveBox) liveBox.style.display = 'none';
+            if (previewBox) previewBox.style.display = 'flex';
         };
 
         mediaRecorder.start();
         isRecording = true;
-        document.getElementById('voice-record-btn').classList.add('recording');
+        voiceRecSeconds = 0;
+
+        const bar = document.getElementById('voice-recorder-bar');
+        const liveBox = document.getElementById('voice-rec-live');
+        const previewBox = document.getElementById('voice-rec-preview');
+        const timerEl = document.getElementById('voice-rec-timer');
+        if (timerEl) timerEl.innerText = '0:00';
+        if (liveBox) liveBox.style.display = 'flex';
+        if (previewBox) previewBox.style.display = 'none';
+        if (bar) bar.style.display = 'flex';
+
+        document.getElementById('voice-record-btn')?.classList.add('recording');
+
+        clearInterval(voiceRecTimerInterval);
+        voiceRecTimerInterval = setInterval(() => {
+            voiceRecSeconds++;
+            if (timerEl) timerEl.innerText = formatRecTime(voiceRecSeconds);
+        }, 1000);
     } catch (err) {
         console.error('Microphone access denied or error:', err);
         alert('Could not access microphone.');
     }
 }
 
-function stopRecording() {
+function stopAndPreviewRecording() {
     if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.stop();
         isRecording = false;
-        document.getElementById('voice-record-btn').classList.remove('recording');
+        document.getElementById('voice-record-btn')?.classList.remove('recording');
     }
+}
+
+function cancelVoiceRecording() {
+    clearInterval(voiceRecTimerInterval);
+    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+        voiceCancelRequested = true;
+        mediaRecorder.stop();
+        isRecording = false;
+    }
+    document.getElementById('voice-record-btn')?.classList.remove('recording');
+    const bar = document.getElementById('voice-recorder-bar');
+    if (bar) bar.style.display = 'none';
+    const player = document.getElementById('voice-preview-player');
+    if (player) {
+        player.pause();
+        player.removeAttribute('src');
+    }
+    if (pendingVoiceUrl) {
+        URL.revokeObjectURL(pendingVoiceUrl);
+        pendingVoiceUrl = null;
+    }
+    pendingVoiceFile = null;
+}
+
+async function confirmSendVoiceRecording() {
+    if (!pendingVoiceFile) return;
+    const fileToSend = pendingVoiceFile;
+    cancelVoiceRecording();
+    await uploadFileToWhatsApp(fileToSend, 'audio');
 }
 
 async function uploadFileToWhatsApp(file, type) {
@@ -3150,6 +3229,10 @@ if (document.readyState === 'loading') {
     initNotificationButton();
 }
 
+window.toggleVoiceRecording = toggleVoiceRecording;
+window.stopAndPreviewRecording = stopAndPreviewRecording;
+window.cancelVoiceRecording = cancelVoiceRecording;
+window.confirmSendVoiceRecording = confirmSendVoiceRecording;
 window.requestAppNotifications = requestAppNotifications;
 window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;

@@ -73,6 +73,11 @@
             height: 100dvh !important;
             overflow: hidden !important;
             overscroll-behavior: none !important;
+            touch-action: manipulation !important;
+        }
+        button, a, .lead-card, [onclick] {
+            touch-action: manipulation !important;
+            -webkit-tap-highlight-color: transparent;
         }
         .leads-list, #ai-training-panel, #ads-panel, #bulk-panel, #chat-window {
             -webkit-overflow-scrolling: touch !important;
@@ -224,7 +229,7 @@
 
                     <input type="text" id="admin-reply-input" class="admin-input" placeholder="Type a message..." autocomplete="off">
                     
-                    <button class="voice-btn" id="voice-record-btn" onmousedown="startRecording()" onmouseup="stopRecording()" onmouseleave="stopRecording()" ontouchstart="startRecording()" ontouchend="stopRecording()" title="Hold to Record Audio">
+                    <button class="voice-btn" id="voice-record-btn" onclick="toggleVoiceRecording()" title="Tap to Record Audio">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
                         </svg>
@@ -235,6 +240,25 @@
                             <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" />
                         </svg>
                     </button>
+                </div>
+
+                <!-- WhatsApp-style Voice Recording & Preview Bar -->
+                <div id="voice-recorder-bar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color);">
+                    <div id="voice-rec-live" style="display: flex; align-items: center; gap: 10px; width: 100%; justify-content: space-between;">
+                        <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #ef4444; font-size: 0.92rem;">
+                            <span>🔴</span>
+                            <span id="voice-rec-timer">0:00</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Cancel</button>
+                            <button type="button" onclick="stopAndPreviewRecording()" style="background: #3b82f6; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">⏹️ Stop &amp; Listen</button>
+                        </div>
+                    </div>
+                    <div id="voice-rec-preview" style="display: none; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap;">
+                        <audio id="voice-preview-player" controls style="flex: 1; min-width: 180px; height: 36px;"></audio>
+                        <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Discard</button>
+                        <button type="button" onclick="confirmSendVoiceRecording()" style="background: #10b981; color: white; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">➤ Send Voice</button>
+                    </div>
                 </div>
             </div>
         </section>
@@ -1158,25 +1182,7 @@
             e.preventDefault();
         }, { passive: false });
 
-        // Prevent multi-touch pinch zooming on mobile screens
-        document.addEventListener('touchstart', function (e) {
-            if (e.touches && e.touches.length > 1) {
-                e.preventDefault();
-            }
-        }, { passive: false });
-
-        // Prevent double-tap zooming on iOS / Android (exclude keypad buttons)
-        let lastTouchEnd = 0;
-        document.addEventListener('touchend', function (e) {
-            if (e.target.closest('#pin-keypad-grid') || e.target.closest('.keypad-btn') || e.target.closest('.keypad-side-btn')) {
-                return; // Let keypad handle fast taps with zero interference
-            }
-            const now = Date.now();
-            if (now - lastTouchEnd <= 300) {
-                e.preventDefault();
-            }
-            lastTouchEnd = now;
-        }, { passive: false });
+        // Double-tap zoom is natively disabled via CSS touch-action: manipulation (zero JS lag)
 
         // Prevent Ctrl + Mouse Wheel zooming on desktop
         window.addEventListener('wheel', function (e) {
@@ -1215,7 +1221,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=41"></script>
+    <script src="app.js?v=42"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

@@ -882,13 +882,46 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
     if (!leadDoc.exists) throw new Error("Lead not found");
     const lead = leadDoc.data();
 
-    // Upload to Firebase Storage
-    const ext = path.extname(file.originalname) || '';
+    // Upload to Firebase Storage (convert webm/incompatible audio to MP3 so iPhone & Android both play it)
+    let uploadBuffer = file.buffer;
+    let uploadMime = file.mimetype;
+    let ext = path.extname(file.originalname) || '';
+
+    if (type === 'audio' && !/\.mp3$|\.m4a$/i.test(ext) && !/mpeg|mp4|aac/i.test(file.mimetype || '')) {
+      try {
+        const ffmpeg = require('fluent-ffmpeg');
+        const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
+        ffmpeg.setFfmpegPath(ffmpegPath);
+
+        const os = require('os');
+        const tmpIn = path.join(os.tmpdir(), `in-${Date.now()}${ext || '.webm'}`);
+        const tmpOut = path.join(os.tmpdir(), `out-${Date.now()}.mp3`);
+        fs.writeFileSync(tmpIn, file.buffer);
+
+        await new Promise((resolve, reject) => {
+          ffmpeg(tmpIn)
+            .toFormat('mp3')
+            .audioCodec('libmp3lame')
+            .on('end', resolve)
+            .on('error', reject)
+            .save(tmpOut);
+        });
+
+        uploadBuffer = fs.readFileSync(tmpOut);
+        uploadMime = 'audio/mpeg';
+        ext = '.mp3';
+        try { fs.unlinkSync(tmpIn); } catch (e) {}
+        try { fs.unlinkSync(tmpOut); } catch (e) {}
+      } catch (convErr) {
+        console.warn('[Audio Convert] FFmpeg fallback to original:', convErr.message);
+      }
+    }
+
     const filename = `whatsapp_media/admin-${Date.now()}-${id}${ext}`;
     const fileUpload = bucket.file(filename);
 
-    await fileUpload.save(file.buffer, {
-      contentType: file.mimetype,
+    await fileUpload.save(uploadBuffer, {
+      contentType: uploadMime,
       public: true,
       metadata: {
         firebaseStorageDownloadTokens: Date.now()
