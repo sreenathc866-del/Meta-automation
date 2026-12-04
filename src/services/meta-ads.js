@@ -362,7 +362,7 @@ async function updateCampaignStatus(campaignId, status) {
 /**
  * Fetch Campaign Insights / Performance
  */
-async function getCampaignInsights(campaignId, datePreset = 'last_30d') {
+async function getCampaignInsights(campaignId, datePreset = 'maximum') {
   const token = getMetaAccessToken();
   const response = await axios.get(`${GRAPH_BASE_URL}/${campaignId}/insights`, {
     params: {
