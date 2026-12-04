@@ -2531,7 +2531,10 @@ async function viewCampaignInsights(id) {
         const reach = Number(ins.reach || 0).toLocaleString();
         const clicks = Number(ins.clicks || 0).toLocaleString();
         const cpc = Number(ins.cpc || 0).toFixed(2);
-        const leads = Number(data.attributedLeadsCount || 0).toLocaleString();
+        const msgAction = Array.isArray(ins.actions)
+            ? ins.actions.find(a => a.action_type === 'onsite_conversion.messaging_conversation_started_7d')
+            : null;
+        const leads = Number(msgAction?.value || data.attributedLeadsCount || 0).toLocaleString();
 
         const isZero = Number(ins.impressions || 0) === 0 && Number(ins.spend || 0) === 0;
 
