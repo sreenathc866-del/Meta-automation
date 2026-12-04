@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#111827">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
     <link rel="stylesheet" href="style.css?v=26">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -67,6 +67,25 @@
         .navbar button:active {
             transform: scale(0.92) !important;
             opacity: 0.8 !important;
+        }
+        /* Smooth native iOS scrolling (like WhatsApp) without getting stuck */
+        html, body {
+            height: 100dvh !important;
+            overflow: hidden !important;
+            overscroll-behavior: none !important;
+        }
+        .leads-list, #ai-training-panel, #ads-panel, #bulk-panel, #chat-window {
+            -webkit-overflow-scrolling: touch !important;
+            overscroll-behavior-y: contain !important;
+            touch-action: pan-y !important;
+        }
+        @media (max-width: 768px) {
+            .navbar {
+                padding-top: max(8px, env(safe-area-inset-top)) !important;
+            }
+            #ai-training-panel, #ads-panel, #bulk-panel {
+                padding-top: max(12px, env(safe-area-inset-top)) !important;
+            }
         }
     </style>
     <header class="navbar">
