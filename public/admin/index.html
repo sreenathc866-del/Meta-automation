@@ -115,9 +115,7 @@
             <button id="enable-notif-btn" onclick="requestAppNotifications()" style="display: none; background: #f59e0b; color: white; border: none; padding: 5px 9px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.8rem; align-items: center; gap: 4px;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
             <button id="nav-more-btn" onclick="toggleNavMoreMenu(undefined, event)" style="margin-left: auto; background: #334155; color: white; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Menu">⋮</button>
             <div id="nav-more-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 0; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.35); min-width: 240px; z-index: 99999; overflow: hidden; flex-direction: column;">
-                <button onclick="exportLeadsToExcel('ALL'); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 14px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.02rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export All Excel</button>
-                <button onclick="exportLeadsToExcel('AUTO_ADS'); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 14px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.02rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🛺 Export Auto Ads Excel</button>
-                <button onclick="exportLeadsToExcel('OTHERS'); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 14px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.02rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">💻 Export Other Services</button>
+                <button onclick="openExportExcelModal(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export Excel</button>
                 <button onclick="toggleAiTrainingPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🧠 AI Training</button>
                 <button onclick="toggleAdsPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🎯 Meta Ads</button>
                 <button onclick="toggleBulkPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📣 Bulk Send</button>
@@ -1221,9 +1219,25 @@
         </div>
     </div>
 
+    <!-- Export Excel Category Modal -->
+    <div id="export-excel-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9999; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeExportExcelModal()">
+        <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 12px; width: 100%; max-width: 420px; box-shadow: 0 20px 40px rgba(0,0,0,0.3); overflow: hidden;">
+            <div style="padding: 1rem 1.25rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700;">📊 Export Excel</h3>
+                    <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 2px;">Choose which AI training leads to download</div>
+                </div>
+                <button onclick="closeExportExcelModal()" style="background: transparent; border: none; color: var(--text-secondary); font-size: 1.25rem; cursor: pointer; padding: 4px 8px;">✕</button>
+            </div>
+            <div id="export-excel-options" style="padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto;">
+                Loading AI training categories...
+            </div>
+        </div>
+    </div>
+
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=43"></script>
+    <script src="app.js?v=44"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

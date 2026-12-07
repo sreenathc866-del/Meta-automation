@@ -2621,26 +2621,78 @@ async function deleteCampaignDraft(id, btn) {
 window.switchMainPanel = switchMainPanel;
 window.toggleAdsPanel = toggleAdsPanel;
 // --- Export Leads to Real Excel (.xlsx) with Perfect Formatting & Auto-Fit Column Widths ---
-function exportLeadsToExcel(filterType = 'ALL') {
+function closeExportExcelModal() {
+    const modal = document.getElementById('export-excel-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+async function openExportExcelModal() {
+    const modal = document.getElementById('export-excel-modal');
+    const optionsEl = document.getElementById('export-excel-options');
+    if (!modal || !optionsEl) return;
+
+    optionsEl.innerHTML = `<div style="text-align:center;padding:1.5rem;color:var(--text-secondary);">Loading AI training profiles...</div>`;
+    modal.style.display = 'flex';
+
+    let profiles = [];
+    try {
+        const res = await fetch('/api/admin/ai-profiles');
+        const data = await res.json();
+        if (data.success && Array.isArray(data.profiles)) {
+            profiles = data.profiles;
+        }
+    } catch (e) {
+        profiles = aiProfilesCache || [];
+    }
+
+    let html = `
+        <button onclick="exportLeadsToExcel('ALL', 'All Leads'); closeExportExcelModal();" style="width:100%;text-align:left;padding:12px 14px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);font-weight:700;font-size:0.92rem;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+            <span>📊 All Leads</span>
+            <span style="font-size:0.75rem;opacity:0.7;">${(allLeadsCache || []).length} leads</span>
+        </button>
+    `;
+
+    profiles.forEach(p => {
+        const safeId = String(p.id).replace(/'/g, "\\'");
+        const safeName = String(p.name || p.id).replace(/'/g, "\\'");
+        const count = (allLeadsCache || []).filter(l => doesLeadMatchProfile(l, p.id, p.name)).length;
+        html += `
+            <button onclick="exportLeadsToExcel('${safeId}', '${safeName}'); closeExportExcelModal();" style="width:100%;text-align:left;padding:12px 14px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);font-weight:700;font-size:0.92rem;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+                <span>🧠 ${p.name}</span>
+                <span style="font-size:0.75rem;opacity:0.7;">${count} leads</span>
+            </button>
+        `;
+    });
+
+    optionsEl.innerHTML = html;
+}
+
+function doesLeadMatchProfile(lead, profileId, profileName) {
+    if (lead.ai_profile_id && lead.ai_profile_id === profileId) return true;
+    const text = `${lead.service_required || ''} ${lead.requirements || ''} ${lead.ai_profile_name || ''}`.toLowerCase();
+    if (profileId === 'autorickshaw_ads') {
+        return /auto|rickshaw|lightboard|in-auto/.test(text);
+    }
+    if (profileId === 'website_development') {
+        return /website|web dev|ecommerce|e-commerce|landing page/.test(text);
+    }
+    const keywords = String(profileName || profileId).toLowerCase().split(/[\s_-]+/).filter(w => w.length > 3);
+    return keywords.some(kw => text.includes(kw));
+}
+
+function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings') {
     if (!allLeadsCache || allLeadsCache.length === 0) {
         alert('No leads available to export.');
         return;
     }
 
-    const isAutoAdsLead = (lead) => {
-        const text = `${lead.service_required || ''} ${lead.requirements || ''}`.toLowerCase();
-        return /auto|rickshaw|lightboard|in-auto/.test(text);
-    };
-
     let filteredLeads = [...allLeadsCache];
-    if (filterType === 'AUTO_ADS') {
-        filteredLeads = filteredLeads.filter(isAutoAdsLead);
-    } else if (filterType === 'OTHERS') {
-        filteredLeads = filteredLeads.filter(l => !isAutoAdsLead(l));
+    if (filterType !== 'ALL') {
+        filteredLeads = filteredLeads.filter(l => doesLeadMatchProfile(l, filterType, filterLabel));
     }
 
     if (filteredLeads.length === 0) {
-        alert('No leads found for this category.');
+        alert(`No leads found for "${filterLabel}".`);
         return;
     }
 
@@ -2711,10 +2763,10 @@ function exportLeadsToExcel(filterType = 'ALL') {
     });
 
     const dateStr = new Date().toISOString().slice(0, 10);
-    const prefix = filterType === 'AUTO_ADS'
-        ? 'StreetTalks_Auto_Ads'
-        : (filterType === 'OTHERS' ? 'StreetTalks_Other_Services' : 'StreetTalks_Customer_Rankings');
-    const fileName = `${prefix}_${dateStr}.xlsx`;
+    const safePrefix = filterType === 'ALL'
+        ? 'StreetTalks_All_Leads'
+        : `StreetTalks_${String(filterLabel || filterType).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`;
+    const fileName = `${safePrefix}_${dateStr}.xlsx`;
 
     // If XLSX library is loaded, generate a real formatted .xlsx workbook
     if (typeof XLSX !== 'undefined') {
@@ -3208,6 +3260,8 @@ window.focusLocationOnMap = focusLocationOnMap;
 window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
 window.removeSelectedInterest = removeSelectedInterest;
+window.openExportExcelModal = openExportExcelModal;
+window.closeExportExcelModal = closeExportExcelModal;
 window.exportLeadsToExcel = exportLeadsToExcel;
 window.showAdsPanel = showAdsPanel;
 window.hideAdsPanel = hideAdsPanel;

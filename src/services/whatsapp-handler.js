@@ -526,7 +526,10 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         timestamp: new Date().toISOString()
       });
 
-      const updates = {};
+      const updates = {
+        ai_profile_id: activeProfile.id,
+        ai_profile_name: activeProfile.name
+      };
       if (leadData.customer_name && !lead.customer_name) updates.customer_name = leadData.customer_name;
       if (leadData.business_type) updates.business_type = leadData.business_type;
       if (leadData.service_required) updates.service_required = leadData.service_required;
