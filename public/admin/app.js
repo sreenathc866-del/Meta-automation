@@ -2621,14 +2621,31 @@ async function deleteCampaignDraft(id, btn) {
 window.switchMainPanel = switchMainPanel;
 window.toggleAdsPanel = toggleAdsPanel;
 // --- Export Leads to Real Excel (.xlsx) with Perfect Formatting & Auto-Fit Column Widths ---
-function exportLeadsToExcel() {
+function exportLeadsToExcel(filterType = 'ALL') {
     if (!allLeadsCache || allLeadsCache.length === 0) {
         alert('No leads available to export.');
         return;
     }
 
+    const isAutoAdsLead = (lead) => {
+        const text = `${lead.service_required || ''} ${lead.requirements || ''}`.toLowerCase();
+        return /auto|rickshaw|lightboard|in-auto/.test(text);
+    };
+
+    let filteredLeads = [...allLeadsCache];
+    if (filterType === 'AUTO_ADS') {
+        filteredLeads = filteredLeads.filter(isAutoAdsLead);
+    } else if (filterType === 'OTHERS') {
+        filteredLeads = filteredLeads.filter(l => !isAutoAdsLead(l));
+    }
+
+    if (filteredLeads.length === 0) {
+        alert('No leads found for this category.');
+        return;
+    }
+
     // Sort leads by ranking / score descending
-    const sortedLeads = [...allLeadsCache].sort((a, b) => {
+    const sortedLeads = filteredLeads.sort((a, b) => {
         const scoreA = Number(a.lead_score || (a.lead_status === 'HOT' ? 95 : (a.lead_status === 'WARM' ? 65 : 20)));
         const scoreB = Number(b.lead_score || (b.lead_status === 'HOT' ? 95 : (b.lead_status === 'WARM' ? 65 : 20)));
         return scoreB - scoreA;
@@ -2694,7 +2711,10 @@ function exportLeadsToExcel() {
     });
 
     const dateStr = new Date().toISOString().slice(0, 10);
-    const fileName = `StreetTalks_Customer_Rankings_${dateStr}.xlsx`;
+    const prefix = filterType === 'AUTO_ADS'
+        ? 'StreetTalks_Auto_Ads'
+        : (filterType === 'OTHERS' ? 'StreetTalks_Other_Services' : 'StreetTalks_Customer_Rankings');
+    const fileName = `${prefix}_${dateStr}.xlsx`;
 
     // If XLSX library is loaded, generate a real formatted .xlsx workbook
     if (typeof XLSX !== 'undefined') {
