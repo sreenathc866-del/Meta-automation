@@ -1,6 +1,7 @@
   require('dotenv').config();
 const { GoogleGenAI } = require('@google/genai');
 const { getActiveProfile } = require('../services/ai-profiles');
+const { sendSystemAlert } = require('../services/alert-notifier');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -111,6 +112,12 @@ LEAD SCORING & STATUS CRITERIA:
         retries--;
         if (retries === 0) {
           console.error('[WhatsApp] Gemini API failed after all retries. Silently ignoring to prevent AI-like fallback messages.');
+          sendSystemAlert({
+            category: 'AI',
+            title: 'WhatsApp Gemini AI Failed After Retries',
+            message: error.message || String(error),
+            details: `Model: ${GEMINI_MODEL}`
+          }).catch(() => {});
           return {
             response_text: "", // Empty string so we don't send a robotic fallback
             lead_data: {}
@@ -122,6 +129,11 @@ LEAD SCORING & STATUS CRITERIA:
     }
   } catch (outerError) {
     console.error('[WhatsApp] Unhandled error in generateWhatsAppResponse:', outerError.message || outerError);
+    sendSystemAlert({
+      category: 'AI',
+      title: 'Unhandled AI Error in WhatsApp Response',
+      message: outerError.message || String(outerError)
+    }).catch(() => {});
     return { response_text: "", lead_data: {} };
   }
 }

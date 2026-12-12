@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { db, bucket } = require('../services/firebase');
 const metaAdsService = require('../services/meta-ads');
+const { sendSystemAlert } = require('../services/alert-notifier');
 const { generateAdCreatives } = require('../ai/ad-gemini');
 
 // Helper to verify admin token/session if configured (extensible for Firebase auth headers)
@@ -399,6 +400,12 @@ router.post('/campaigns/:id/publish', async (req, res) => {
     const metaErr = err.response?.data?.error;
     const errorDetails = metaErr?.error_user_msg || metaErr?.message || err.message;
     console.error('Meta Publish Error:', metaErr || err.message);
+    sendSystemAlert({
+      category: 'META',
+      title: 'Meta Ads Campaign Publish Failed',
+      message: errorDetails,
+      details: JSON.stringify(metaErr || {}, null, 2)
+    }).catch(() => {});
     res.status(500).json({ error: errorDetails });
   }
 });
@@ -439,8 +446,14 @@ router.post('/campaigns/:id/status', async (req, res) => {
 
     res.json({ success: true, status, id: metaCampaignId });
   } catch (err) {
+    const errMsg = err.response?.data?.error?.message || err.message;
     console.error('[Ads Status Error]:', err.response?.data || err.message);
-    res.status(500).json({ error: err.response?.data?.error?.message || err.message });
+    sendSystemAlert({
+      category: 'META',
+      title: 'Meta Ads Status Update Failed',
+      message: errMsg
+    }).catch(() => {});
+    res.status(500).json({ error: errMsg });
   }
 });
 

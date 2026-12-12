@@ -1,7 +1,23 @@
 // --- Security & PIN Authentication State ---
+// Safe storage helpers (Edge Tracking Prevention / iOS Private Mode can block storage)
+function safeSessionGet(key) {
+    try { return sessionStorage.getItem(key); } catch (e) { return null; }
+}
+function safeSessionSet(key, val) {
+    try { sessionStorage.setItem(key, val); } catch (e) {}
+}
+function safeSessionRemove(key) {
+    try { sessionStorage.removeItem(key); } catch (e) {}
+}
+function safeLocalRemove(key) {
+    try { localStorage.removeItem(key); } catch (e) {}
+}
+
 // Using sessionStorage so the session is automatically cleared when the browser or tab is closed
-let adminToken = sessionStorage.getItem('street_talks_admin_token') || null;
+let adminToken = safeSessionGet('street_talks_admin_token') || null;
 let enteredPin = '';
+let isSubmittingPin = false;
+let keypadInitialized = false;
 
 // Attach authorization token to all fetch calls automatically
 const originalFetch = window.fetch;
@@ -21,7 +37,7 @@ window.fetch = function(url, options = {}) {
     }
     
     return originalFetch(url, options).then(res => {
-        if (res.status === 401 && !url.includes('/auth/')) {
+        if (res.status === 401 && !String(url).includes('/auth/')) {
             // Unauthorized / expired session -> show PIN lock
             showPinOverlay();
         }
@@ -30,6 +46,7 @@ window.fetch = function(url, options = {}) {
 };
 
 function showPinOverlay() {
+    if (isSubmittingPin) return;
     enteredPin = '';
     updatePinDots();
     const overlay = document.getElementById('pin-lock-overlay');
@@ -39,6 +56,13 @@ function showPinOverlay() {
 function hidePinOverlay() {
     const overlay = document.getElementById('pin-lock-overlay');
     if (overlay) overlay.style.display = 'none';
+}
+
+function setPinStatusMessage(msg, isError = true) {
+    const errorEl = document.getElementById('pin-error-msg');
+    if (!errorEl) return;
+    errorEl.style.color = isError ? '#f87171' : '#94a3b8';
+    errorEl.innerText = msg || '';
 }
 
 function updatePinDots() {
@@ -54,10 +78,10 @@ function updatePinDots() {
 }
 
 async function handlePinInput(digit) {
-    if (enteredPin.length >= 6) return;
-    enteredPin += digit;
+    if (isSubmittingPin || enteredPin.length >= 6) return;
+    enteredPin += String(digit);
     updatePinDots();
-    document.getElementById('pin-error-msg').innerText = '';
+    setPinStatusMessage('');
 
     if (enteredPin.length === 6) {
         await submitPin();
@@ -65,93 +89,143 @@ async function handlePinInput(digit) {
 }
 
 function handlePinBackspace() {
+    if (isSubmittingPin) return;
     if (enteredPin.length > 0) {
         enteredPin = enteredPin.slice(0, -1);
         updatePinDots();
-        document.getElementById('pin-error-msg').innerText = '';
+        setPinStatusMessage('');
     }
 }
 
-function clearPin() {
+function clearPin(keepMessage = false) {
+    if (isSubmittingPin) return;
     enteredPin = '';
     updatePinDots();
-    document.getElementById('pin-error-msg').innerText = '';
+    if (!keepMessage) {
+        setPinStatusMessage('');
+    }
 }
 
 async function submitPin() {
-    const errorEl = document.getElementById('pin-error-msg');
+    if (isSubmittingPin) return;
+    isSubmittingPin = true;
+
     const dotsContainer = document.getElementById('pin-dots-container');
-    
+    setPinStatusMessage('Verifying PIN...', false);
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+
     try {
         const res = await originalFetch('/api/admin/auth/verify-pin', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pin: enteredPin })
+            body: JSON.stringify({ pin: enteredPin }),
+            signal: controller ? controller.signal : undefined
         });
-        
-        const data = await res.json();
-        
+
+        let data = {};
+        try {
+            data = await res.json();
+        } catch (parseErr) {
+            data = { error: `Server returned invalid response (HTTP ${res.status}). Make sure the backend server is running.` };
+        }
+
         if (res.ok && data.success && data.token) {
             adminToken = data.token;
-            // Store only in sessionStorage so it clears on browser close
-            sessionStorage.setItem('street_talks_admin_token', adminToken);
-            localStorage.removeItem('street_talks_admin_token'); // clean legacy localStorage
-            
+            // Store only in sessionStorage so it clears on browser close (wrapped safely)
+            safeSessionSet('street_talks_admin_token', adminToken);
+            safeLocalRemove('street_talks_admin_token'); // clean legacy localStorage
+            setPinStatusMessage('');
+
             // Success animation: glow green
             for (let i = 0; i < 6; i++) {
                 const dot = document.getElementById(`dot-${i}`);
                 if (dot) dot.classList.add('success');
             }
-            
+
             setTimeout(() => {
+                isSubmittingPin = false;
+                enteredPin = '';
+                updatePinDots();
                 hidePinOverlay();
                 fetchLeads();
                 fetchConnectedAccounts().catch(() => {});
                 fetchAdCampaigns().catch(() => {});
-            }, 300);
+            }, 250);
         } else {
-            // Error shake animation
-            dotsContainer.classList.add('shake-animation');
-            errorEl.innerText = data.error || 'Incorrect PIN';
+            // Error shake animation — keep error message visible!
+            if (dotsContainer) dotsContainer.classList.add('shake-animation');
+            setPinStatusMessage(data.error || 'Incorrect PIN. Please try again.', true);
             setTimeout(() => {
-                dotsContainer.classList.remove('shake-animation');
-                clearPin();
-            }, 500);
+                if (dotsContainer) dotsContainer.classList.remove('shake-animation');
+                isSubmittingPin = false;
+                enteredPin = '';
+                updatePinDots();
+            }, 450);
         }
     } catch (err) {
-        errorEl.innerText = 'Network connection failed. Please retry.';
-        clearPin();
+        isSubmittingPin = false;
+        enteredPin = '';
+        updatePinDots();
+        if (dotsContainer) {
+            dotsContainer.classList.add('shake-animation');
+            setTimeout(() => dotsContainer.classList.remove('shake-animation'), 450);
+        }
+        const msg = (err && err.name === 'AbortError')
+            ? 'Server took too long to respond (waking up). Please enter PIN again.'
+            : 'Cannot connect to server. Check internet or run node server.js.';
+        setPinStatusMessage(msg, true);
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
     }
 }
 
 function logoutAdmin() {
-    sessionStorage.removeItem('street_talks_admin_token');
-    localStorage.removeItem('street_talks_admin_token');
+    safeSessionRemove('street_talks_admin_token');
+    safeLocalRemove('street_talks_admin_token');
     adminToken = null;
+    isSubmittingPin = false;
     showPinOverlay();
 }
 
 // Support instant zero-latency touch and pointer events on mobile keypad
 function initKeypadListeners() {
+    if (keypadInitialized) return;
     const keypadGrid = document.getElementById('pin-keypad-grid');
     if (!keypadGrid) return;
+    keypadInitialized = true;
 
-    // Use pointerdown to eliminate 300ms mobile touch delay
-    keypadGrid.addEventListener('pointerdown', (e) => {
-        const btn = e.target.closest('button');
+    let lastPointerDownTs = 0;
+
+    function triggerKeypadButton(btn) {
         if (!btn) return;
-        
-        e.preventDefault(); // Prevent virtual click synthesis & double-tap delay
-
         if (btn.hasAttribute('data-pin')) {
             const digit = btn.getAttribute('data-pin');
             handlePinInput(digit);
         } else if (btn.id === 'pin-btn-backspace') {
             handlePinBackspace();
         } else if (btn.id === 'pin-btn-clear') {
-            clearPin();
+            clearPin(false);
         }
+    }
+
+    // Use pointerdown to eliminate 300ms mobile touch delay
+    keypadGrid.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        lastPointerDownTs = Date.now();
+        e.preventDefault(); // Prevent virtual click synthesis & double-tap delay
+        triggerKeypadButton(btn);
     }, { passive: false });
+
+    // Fallback click listener for keyboard/accessibility/browsers without pointerdown
+    keypadGrid.addEventListener('click', (e) => {
+        if (Date.now() - lastPointerDownTs < 450) return;
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        triggerKeypadButton(btn);
+    });
 }
 
 // Attach listeners once DOM is ready
@@ -171,14 +245,14 @@ document.addEventListener('keydown', (e) => {
     } else if (e.key === 'Backspace') {
         handlePinBackspace();
     } else if (e.key === 'Escape') {
-        clearPin();
+        clearPin(false);
     }
 });
 
 // Check existing session token on startup
 async function checkAuthOnStartup() {
     if (!adminToken) {
-        showPinOverlay();
+        if (enteredPin.length === 0 && !isSubmittingPin) showPinOverlay();
         return;
     }
     
@@ -192,10 +266,10 @@ async function checkAuthOnStartup() {
             fetchConnectedAccounts().catch(() => {});
             fetchAdCampaigns().catch(() => {});
         } else {
-            showPinOverlay();
+            if (enteredPin.length === 0 && !isSubmittingPin) showPinOverlay();
         }
     } catch (e) {
-        showPinOverlay();
+        if (enteredPin.length === 0 && !isSubmittingPin) showPinOverlay();
     }
 }
 
@@ -204,11 +278,28 @@ window.handlePinBackspace = handlePinBackspace;
 window.clearPin = clearPin;
 window.logoutAdmin = logoutAdmin;
 
-// --- Dark Mode Logic ---
+// --- Dark Mode Logic + Dynamic iOS Theme Color Sync ---
+function syncIosThemeColor(isDark) {
+    const inChat = document.body.classList.contains('in-chat-view');
+    const color = isDark
+        ? (inChat ? '#202c33' : '#111b21')
+        : (inChat ? '#f0f2f5' : '#ffffff');
+    document.documentElement.classList.toggle('dark-mode-root', isDark);
+    document.documentElement.style.backgroundColor = color;
+    const shield = document.getElementById('ios-status-bar-shield');
+    if (shield) shield.style.backgroundColor = color;
+    let metaTheme = document.getElementById('meta-theme-color') || document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', color);
+    let appleStatus = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (appleStatus) appleStatus.setAttribute('content', isDark ? 'black' : 'default');
+}
+
 function toggleDarkMode() {
     document.body.classList.toggle('dark-mode');
     const isDark = document.body.classList.contains('dark-mode');
-    localStorage.setItem('theme', isDark ? 'dark' : 'light');
+    try { localStorage.setItem('theme', isDark ? 'dark' : 'light'); } catch (e) {}
+    syncIosThemeColor(isDark);
+    if (typeof applyWallpaperToChat === 'function') applyWallpaperToChat(draftWallpaper);
     
     // Update icon
     const iconPath = isDark 
@@ -220,10 +311,15 @@ function toggleDarkMode() {
 
 // Initialize theme on load
 document.addEventListener('DOMContentLoaded', () => {
-    if (localStorage.getItem('theme') === 'dark') {
+    let isDark = false;
+    try { isDark = localStorage.getItem('theme') === 'dark'; } catch (e) {}
+    if (isDark) {
         document.body.classList.add('dark-mode');
-        document.getElementById('theme-icon').innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />';
+        const iconEl = document.getElementById('theme-icon');
+        if (iconEl) iconEl.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />';
     }
+    syncIosThemeColor(isDark);
+    if (typeof loadSavedWallpaper === 'function') loadSavedWallpaper();
 });
 
 let currentLeadId = null;
@@ -232,38 +328,39 @@ let currentFilter = 'INBOX'; // 'INBOX' or 'BROADCASTS'
 let currentSearchQuery = '';
 let allLeadsCache = [];
 
+const WA_AVATAR_COLORS = ['#00a884', '#0284c7', '#7c3aed', '#d97706', '#db2777', '#059669', '#4f46e5', '#0d9488'];
+
+function getWhatsAppAvatar(name, phone) {
+    const clean = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim();
+    let initials = '';
+    if (clean) {
+        const parts = clean.split(/\s+/).filter(Boolean);
+        initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
+    } else {
+        const digits = String(phone || '').replace(/\D/g, '');
+        initials = digits.slice(-2) || '?';
+    }
+    const seed = String(phone || name || '0');
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) hash = seed.charCodeAt(i) + ((hash << 5) - hash);
+    const color = WA_AVATAR_COLORS[Math.abs(hash) % WA_AVATAR_COLORS.length];
+    return { initials, color };
+}
+
 function setFilter(filterType) {
     currentFilter = filterType;
-    const inboxBtn = document.getElementById('filter-inbox-btn');
-    const broadcastBtn = document.getElementById('filter-broadcasts-btn');
-    
-    // Active style: solid blue background with white text
-    const activeBg = '#3b82f6';
-    const activeColor = '#ffffff';
-    const activeBorder = '1px solid #3b82f6';
-
-    // Inactive style: transparent background with secondary text color
-    const inactiveBg = 'transparent';
-    const inactiveColor = 'var(--text-secondary)';
-    const inactiveBorder = '1px solid var(--border-color)';
-    
-    if (filterType === 'INBOX') {
-        inboxBtn.style.backgroundColor = activeBg;
-        inboxBtn.style.color = activeColor;
-        inboxBtn.style.borderColor = '#3b82f6';
-        
-        broadcastBtn.style.backgroundColor = inactiveBg;
-        broadcastBtn.style.color = inactiveColor;
-        broadcastBtn.style.borderColor = 'var(--border-color)';
-    } else {
-        broadcastBtn.style.backgroundColor = activeBg;
-        broadcastBtn.style.color = activeColor;
-        broadcastBtn.style.borderColor = '#3b82f6';
-        
-        inboxBtn.style.backgroundColor = inactiveBg;
-        inboxBtn.style.color = inactiveColor;
-        inboxBtn.style.borderColor = 'var(--border-color)';
-    }
+    const btnMap = {
+        INBOX: 'filter-inbox-btn',
+        UNREAD: 'filter-unread-btn',
+        HOT: 'filter-hot-btn',
+        NOT_CALLED: 'filter-not-called-btn',
+        NOT_TAKEN: 'filter-not-taken-btn',
+        BROADCASTS: 'filter-broadcasts-btn'
+    };
+    Object.entries(btnMap).forEach(([key, id]) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('active', key === filterType);
+    });
     renderLeads();
 }
 
@@ -343,8 +440,20 @@ function renderLeads() {
     if (currentFilter === 'BROADCASTS') {
         leadsToRender = allLeadsCache.filter(l => l.has_received_broadcast === true || l.lead_status === 'BROADCAST');
     } else {
-        // INBOX mode: Show everything EXCEPT 'BROADCAST' status
+        // Non-broadcast inbox filters
         leadsToRender = allLeadsCache.filter(l => l.lead_status !== 'BROADCAST');
+        if (currentFilter === 'UNREAD') {
+            leadsToRender = leadsToRender.filter(l => Number(l.unread_count || 0) > 0);
+        } else if (currentFilter === 'HOT') {
+            leadsToRender = leadsToRender.filter(l => l.lead_status === 'HOT');
+        } else if (currentFilter === 'NOT_CALLED') {
+            leadsToRender = leadsToRender.filter(l => {
+                const cs = l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED');
+                return cs === 'NOT_CALLED';
+            });
+        } else if (currentFilter === 'NOT_TAKEN') {
+            leadsToRender = leadsToRender.filter(l => l.call_status === 'NOT_TAKEN');
+        }
     }
 
     if (currentSearchQuery) {
@@ -354,63 +463,64 @@ function renderLeads() {
             return haystack.includes(q);
         });
     }
+
+    if (leadsToRender.length === 0) {
+        listEl.innerHTML = `<div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.9rem;">No chats match this filter.</div>`;
+    }
     
     leadsToRender.forEach(lead => {
         const card = document.createElement('div');
         const isActive = (currentLeadId === lead.id);
         const unreadCount = Number(lead.unread_count || 0);
+        const avatar = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
         
         card.className = `lead-card ${isActive ? 'active' : ''} ${unreadCount > 0 ? 'unread-lead' : ''}`;
-        if (isActive) {
-            card.style.borderLeft = '4px solid #3b82f6';
-            card.style.background = 'var(--bg-secondary, #f1f5f9)';
-        } else if (unreadCount > 0) {
-            card.style.borderLeft = '4px solid #25d366';
-        }
         card.onclick = () => loadLeadDetail(lead);
         
         const timeStr = new Date(lead.updated_at || Date.now()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
         
-        // Unread badge pill
+        // Unread badge circle (WhatsApp green)
         const unreadBadgeHtml = unreadCount > 0
-            ? `<span style="background: #25d366; color: white; font-size: 0.7rem; font-weight: bold; border-radius: 12px; padding: 2px 7px; min-width: 18px; text-align: center; box-shadow: 0 1px 3px rgba(37,211,102,0.4);">${unreadCount}</span>`
+            ? `<span style="background: #25d366; color: #ffffff; font-size: 0.72rem; font-weight: 700; border-radius: 999px; min-width: 20px; height: 20px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">${unreadCount}</span>`
             : '';
 
-        // Last message preview snippet if available
-        const lastMsgPreview = lead.last_message
-            ? `<div style="font-size: 0.75rem; color: ${unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary, #6b7280)'}; font-weight: ${unreadCount > 0 ? '600' : 'normal'}; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;">
-                ${lead.last_message_sender === 'customer' ? '💬 ' : '🤖 '}${lead.last_message}
-               </div>`
+        // Outgoing double-tick or incoming message preview
+        const previewTick = lead.last_message && lead.last_message_sender !== 'customer'
+            ? `<span style="color: #53bdeb; font-size: 0.78rem; margin-right: 3px;">✓✓</span>`
             : '';
+        const msgText = lead.last_message || lead.phone_number || '';
         
         // Check call status ('CALLED', 'NOT_TAKEN', 'NOT_CALLED')
         const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
         const calledBadgeHtml = callStatus === 'CALLED'
-            ? `<span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(16, 185, 129, 0.3);">📞 Called</span>`
+            ? `<span style="background: rgba(0, 168, 132, 0.14); color: #00a884; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">✓ Called</span>`
             : (callStatus === 'NOT_TAKEN'
-                ? `<span style="background: rgba(245, 158, 11, 0.15); color: #d97706; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(245, 158, 11, 0.3);">📵 Not Taken</span>`
-                : `<span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(239, 68, 68, 0.3);">Not Called</span>`);
+                ? `<span style="background: rgba(245, 158, 11, 0.16); color: #d97706; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">📵 Not Taken</span>`
+                : `<span style="background: rgba(239, 68, 68, 0.14); color: #dc2626; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">Not Called</span>`);
 
         card.innerHTML = `
-            <div class="lead-header" style="display: flex; justify-content: space-between; align-items: center;">
-                <span class="lead-name" style="font-weight: ${unreadCount > 0 ? '700' : '600'}; display: flex; align-items: center; gap: 6px;">
-                    ${lead.customer_name || 'Unknown User'}
-                    ${unreadCount > 0 ? '<span style="width: 8px; height: 8px; background: #25d366; border-radius: 50%; display: inline-block;"></span>' : ''}
-                </span>
-                <div style="display: flex; align-items: center; gap: 6px;">
-                    ${calledBadgeHtml}
+            <div class="wa-avatar" style="background: ${avatar.color};">${avatar.initials}</div>
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+                    <span class="lead-name" style="font-weight: ${unreadCount > 0 ? '700' : '600'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                        ${lead.customer_name || lead.phone_number || 'Unknown User'}
+                    </span>
+                    <span style="font-size: 0.72rem; color: ${unreadCount > 0 ? '#00a884' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '700' : '400'}; white-space: nowrap; flex-shrink: 0;">${timeStr}</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                    <div style="font-size: 0.82rem; color: ${unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '600' : '400'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
+                        ${previewTick}${msgText}
+                    </div>
                     ${unreadBadgeHtml}
-                    <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 1px;">
+                    <span style="font-size: 0.72rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${lead.phone_number || ''}</span>
+                    <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                        ${calledBadgeHtml}
+                        <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>
+                    </div>
                 </div>
             </div>
-            <div class="lead-meta" style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
-                <span style="display: flex; align-items: center; gap: 4px;">
-                    ${callStatus === 'CALLED' ? '<span style="color: #10b981; font-size: 0.85rem;" title="Called">✓</span>' : ''}
-                    <span>${lead.phone_number}</span>
-                </span>
-                <span>${timeStr}</span>
-            </div>
-            ${lastMsgPreview}
         `;
         listEl.appendChild(card);
     });
@@ -464,6 +574,7 @@ function switchMainPanel(panelName) {
     } else {
         document.body.classList.remove('in-chat-view');
     }
+    syncIosThemeColor(document.body.classList.contains('dark-mode'));
 }
 
 function renderConversationMessages(messages) {
@@ -559,9 +670,15 @@ async function loadLeadDetail(lead) {
     renderLeads(); // update active card highlight and badge counts
     switchMainPanel('detail');
     
-    // Populate header details
+    // Populate header details + WhatsApp circular avatar
     document.getElementById('detail-name').innerText = lead.customer_name || 'Unknown User';
     document.getElementById('detail-phone').innerText = lead.phone_number;
+    const detailAvatarEl = document.getElementById('detail-avatar');
+    if (detailAvatarEl) {
+        const av = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
+        detailAvatarEl.innerText = av.initials;
+        detailAvatarEl.style.background = av.color;
+    }
     const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     const isLeadCalled = callStatus === 'CALLED';
     const calledHeaderBadge = callStatus === 'CALLED'
@@ -3327,6 +3444,475 @@ function clearLeadSearch() {
     renderLeads();
 }
 
+// iPhone-style: hide search bar when scrolling down, show when at top
+(function initLeadSearchScroll() {
+    const setup = () => {
+        const listEl = document.getElementById('leads-list');
+        const wrapper = document.getElementById('lead-search-wrapper');
+        if (!listEl || !wrapper) return;
+        listEl.addEventListener('scroll', () => {
+            if (currentSearchQuery) return; // keep visible while searching
+            if (listEl.scrollTop > 15) {
+                wrapper.style.maxHeight = '0px';
+                wrapper.style.opacity = '0';
+                wrapper.style.paddingTop = '0px';
+                wrapper.style.paddingBottom = '0px';
+                wrapper.style.borderBottomWidth = '0px';
+            } else {
+                wrapper.style.maxHeight = '60px';
+                wrapper.style.opacity = '1';
+                wrapper.style.paddingTop = '8px';
+                wrapper.style.paddingBottom = '8px';
+                wrapper.style.borderBottomWidth = '1px';
+            }
+        }, { passive: true });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', setup);
+    } else {
+        setup();
+    }
+})();
+
+// ============================================
+// Settings Modal: Chat Wallpaper, Meta Profile, System Alerts
+// ============================================
+let draftWallpaper = { color: 'default', image: '', showDoodle: true };
+
+function hexToRgba(hex, alpha) {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (clean.length === 3) {
+        const r = parseInt(clean[0] + clean[0], 16);
+        const g = parseInt(clean[1] + clean[1], 16);
+        const b = parseInt(clean[2] + clean[2], 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    if (clean.length === 6) {
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    return `rgba(239, 234, 226, ${alpha})`;
+}
+
+function getWallpaperStyles(wp) {
+    const isDark = document.body.classList.contains('dark-mode');
+    if (wp.image) {
+        return {
+            bgColor: isDark ? '#0b141a' : '#efeae2',
+            bgImage: `url('${wp.image}')`,
+            bgSize: 'cover',
+            bgRepeat: 'no-repeat',
+            bgPos: 'center'
+        };
+    }
+    const resolvedHex = (wp.color && wp.color !== 'default')
+        ? wp.color
+        : (isDark ? '#0b141a' : '#efeae2');
+
+    if (wp.showDoodle) {
+        // Soft authentic WhatsApp doodle blended gently through the chosen color
+        const overlayTint = hexToRgba(resolvedHex, isDark || resolvedHex.startsWith('#0') || resolvedHex.startsWith('#1') ? 0.90 : 0.85);
+        return {
+            bgColor: resolvedHex,
+            bgImage: `linear-gradient(${overlayTint}, ${overlayTint}), url('/images/bg-chat-room.png')`,
+            bgSize: '360px auto',
+            bgRepeat: 'repeat',
+            bgPos: 'top left'
+        };
+    }
+
+    return {
+        bgColor: resolvedHex,
+        bgImage: 'none',
+        bgSize: 'auto',
+        bgRepeat: 'no-repeat',
+        bgPos: 'center'
+    };
+}
+
+function applyWallpaperStylesToElement(el, wp) {
+    if (!el) return;
+    const s = getWallpaperStyles(wp);
+    el.style.setProperty('background-color', s.bgColor, 'important');
+    el.style.setProperty('background-image', s.bgImage, 'important');
+    el.style.setProperty('background-size', s.bgSize, 'important');
+    el.style.setProperty('background-repeat', s.bgRepeat, 'important');
+    el.style.setProperty('background-position', s.bgPos, 'important');
+}
+
+function loadSavedWallpaper() {
+    try {
+        const raw = localStorage.getItem('wa_chat_wallpaper');
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            draftWallpaper = {
+                color: parsed.color || 'default',
+                image: parsed.image || '',
+                showDoodle: parsed.showDoodle !== false
+            };
+        }
+    } catch (e) {}
+    applyWallpaperToChat(draftWallpaper);
+}
+
+function applyWallpaperToChat(wp) {
+    const chatWin = document.getElementById('chat-window');
+    if (!chatWin) return;
+    applyWallpaperStylesToElement(chatWin, wp || draftWallpaper);
+}
+
+function updateSelectedColorRing() {
+    const grid = document.getElementById('wp-color-grid');
+    if (!grid) return;
+    grid.querySelectorAll('button[data-wp-color]').forEach(btn => {
+        const isSelected = !draftWallpaper.image && btn.getAttribute('data-wp-color') === draftWallpaper.color;
+        btn.style.borderColor = isSelected ? '#00a884' : 'var(--border-color)';
+        btn.style.boxShadow = isSelected ? '0 0 0 2px rgba(0, 168, 132, 0.35)' : 'none';
+    });
+    const customPicker = document.getElementById('wp-custom-color');
+    if (customPicker && draftWallpaper.color && draftWallpaper.color.startsWith('#')) {
+        customPicker.value = draftWallpaper.color;
+    }
+}
+
+function previewWallpaperChanges() {
+    const toggle = document.getElementById('wp-doodle-toggle');
+    if (toggle) draftWallpaper.showDoodle = toggle.checked;
+    const box = document.getElementById('wp-preview-box');
+    applyWallpaperStylesToElement(box, draftWallpaper);
+    // Live-preview directly on the chat window behind the modal too!
+    applyWallpaperToChat(draftWallpaper);
+    updateSelectedColorRing();
+}
+
+function selectWallpaperColor(color) {
+    draftWallpaper.color = color;
+    draftWallpaper.image = '';
+    const fileInput = document.getElementById('wp-file-input');
+    if (fileInput) fileInput.value = '';
+    previewWallpaperChanges();
+}
+
+function clearWallpaperImage() {
+    draftWallpaper.image = '';
+    const fileInput = document.getElementById('wp-file-input');
+    if (fileInput) fileInput.value = '';
+    previewWallpaperChanges();
+}
+
+function handleWallpaperUpload(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxW = 1080;
+            const scale = img.width > maxW ? maxW / img.width : 1;
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            draftWallpaper.image = canvas.toDataURL('image/jpeg', 0.78);
+            previewWallpaperChanges();
+        };
+        img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function saveWallpaperSettings() {
+    const toggle = document.getElementById('wp-doodle-toggle');
+    if (toggle) draftWallpaper.showDoodle = toggle.checked;
+    const statusEl = document.getElementById('wp-save-status');
+    try {
+        localStorage.setItem('wa_chat_wallpaper', JSON.stringify(draftWallpaper));
+    } catch (e) {
+        if (statusEl) {
+            statusEl.style.color = '#ef4444';
+            statusEl.innerText = 'Image is too large for browser storage. Try a smaller photo.';
+        }
+        return;
+    }
+    applyWallpaperToChat(draftWallpaper);
+    if (statusEl) {
+        statusEl.style.color = '#00a884';
+        statusEl.innerText = '✅ Chat wallpaper applied!';
+    }
+    setTimeout(() => {
+        closeSettingsModal();
+        if (statusEl) statusEl.innerText = '';
+    }, 350);
+}
+
+function resetWallpaperToDefault() {
+    draftWallpaper = { color: 'default', image: '', showDoodle: true };
+    try { localStorage.removeItem('wa_chat_wallpaper'); } catch (e) {}
+    const toggle = document.getElementById('wp-doodle-toggle');
+    if (toggle) toggle.checked = true;
+    const fileInput = document.getElementById('wp-file-input');
+    if (fileInput) fileInput.value = '';
+    previewWallpaperChanges();
+    applyWallpaperToChat(draftWallpaper);
+    const statusEl = document.getElementById('wp-save-status');
+    if (statusEl) {
+        statusEl.style.color = '#00a884';
+        statusEl.innerText = '✓ Reset to default WhatsApp wallpaper.';
+    }
+}
+
+function openSettingsModal(initialTab = 'wallpaper') {
+    const modal = document.getElementById('settings-modal');
+    if (!modal) return;
+    // Reload saved wallpaper so cancelling without clicking Apply restores saved state
+    loadSavedWallpaper();
+    modal.style.display = 'flex';
+    const toggle = document.getElementById('wp-doodle-toggle');
+    if (toggle) toggle.checked = draftWallpaper.showDoodle;
+    const statusEl = document.getElementById('wp-save-status');
+    if (statusEl) statusEl.innerText = '';
+    previewWallpaperChanges();
+    switchSettingsTab(initialTab);
+}
+
+function closeSettingsModal() {
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.style.display = 'none';
+    // Restore persisted wallpaper if user previewed but closed without saving
+    loadSavedWallpaper();
+}
+
+function switchSettingsTab(tab) {
+    ['wallpaper', 'meta', 'alerts'].forEach(t => {
+        const btn = document.getElementById(`set-tab-${t}`);
+        const pane = document.getElementById(`set-pane-${t}`);
+        if (btn) btn.classList.toggle('active', t === tab);
+        if (pane) pane.style.display = t === tab ? 'block' : 'none';
+    });
+    if (tab === 'meta') loadMetaBusinessProfile();
+    if (tab === 'alerts') loadAlertSettings();
+}
+
+function applyMetaProfileToForm(p, phoneInfo) {
+    if (p) {
+        const dpEl = document.getElementById('meta-prof-dp');
+        if (dpEl && p.profile_picture_url) dpEl.src = p.profile_picture_url;
+        document.getElementById('meta-prof-about').value = p.about || '';
+        document.getElementById('meta-prof-desc').value = p.description || '';
+        document.getElementById('meta-prof-address').value = p.address || '';
+        document.getElementById('meta-prof-email').value = p.email || '';
+        document.getElementById('meta-prof-website').value = (Array.isArray(p.websites) && p.websites[0]) ? p.websites[0] : '';
+        const web2 = document.getElementById('meta-prof-website2');
+        if (web2) web2.value = (Array.isArray(p.websites) && p.websites[1]) ? p.websites[1] : '';
+        if (p.vertical) {
+            const sel = document.getElementById('meta-prof-vertical');
+            if (sel && Array.from(sel.options).some(o => o.value === p.vertical)) {
+                sel.value = p.vertical;
+            }
+        }
+    }
+    if (phoneInfo) {
+        const nameEl = document.getElementById('meta-prof-name');
+        const phoneEl = document.getElementById('meta-prof-phone');
+        const badgesEl = document.getElementById('meta-prof-badges');
+        if (nameEl) nameEl.innerText = phoneInfo.verified_name || 'WhatsApp Business';
+        if (phoneEl) phoneEl.innerText = phoneInfo.display_phone_number || '';
+        if (badgesEl) {
+            const status = phoneInfo.status || '';
+            const quality = phoneInfo.quality_rating || '';
+            badgesEl.innerHTML = [
+                status ? `<span style="font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(0,168,132,0.15);color:#00a884;">● ${status}</span>` : '',
+                quality ? `<span style="font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(34,197,94,0.15);color:#16a34a;">Quality: ${quality}</span>` : ''
+            ].filter(Boolean).join('');
+        }
+    }
+}
+
+async function loadMetaBusinessProfile() {
+    const statusEl = document.getElementById('meta-profile-status');
+    if (statusEl) statusEl.innerText = 'Loading live WhatsApp Business Profile from Meta...';
+    try {
+        const res = await fetch('/api/admin/meta-profile');
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to load Meta profile');
+        applyMetaProfileToForm(data.profile || {}, data.phoneInfo || {});
+        if (statusEl) statusEl.innerHTML = '<span style="color:#00a884;font-weight:600;">✓ Live profile loaded directly from Meta WhatsApp.</span>';
+    } catch (err) {
+        if (statusEl) statusEl.innerHTML = `<span style="color:#ef4444;">Error loading Meta profile: ${err.message}</span>`;
+    }
+}
+
+async function uploadMetaProfilePhoto(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const btn = document.getElementById('meta-prof-dp-btn');
+    const statusEl = document.getElementById('meta-profile-status');
+    if (btn) { btn.disabled = true; btn.innerText = 'Uploading...'; }
+    if (statusEl) statusEl.innerHTML = '<span style="color:#0284c7;font-weight:600;">Uploading new Business Profile Photo directly to Meta...</span>';
+
+    try {
+        const formData = new FormData();
+        formData.append('photo', file);
+        const res = await fetch('/api/admin/meta-profile/photo', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Meta photo upload failed');
+        const dpEl = document.getElementById('meta-prof-dp');
+        if (dpEl && data.profile_picture_url) dpEl.src = data.profile_picture_url;
+        if (statusEl) statusEl.innerHTML = '<span style="color:#00a884;font-weight:700;">✅ Profile photo updated directly on Meta WhatsApp!</span>';
+    } catch (err) {
+        if (statusEl) statusEl.innerHTML = `<span style="color:#ef4444;">Photo upload failed: ${err.message}</span>`;
+        alert('Meta photo upload failed: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '📷 Change DP'; }
+        event.target.value = '';
+    }
+}
+
+async function saveMetaBusinessProfile() {
+    const btn = document.getElementById('meta-prof-save-btn');
+    const statusEl = document.getElementById('meta-profile-status');
+    if (btn) { btn.disabled = true; btn.innerText = 'Saving to Meta...'; }
+    try {
+        const web1 = document.getElementById('meta-prof-website').value.trim();
+        const web2 = (document.getElementById('meta-prof-website2')?.value || '').trim();
+        const websites = [web1, web2].filter(Boolean);
+        const payload = {
+            about: document.getElementById('meta-prof-about').value.trim(),
+            description: document.getElementById('meta-prof-desc').value.trim(),
+            address: document.getElementById('meta-prof-address').value.trim(),
+            email: document.getElementById('meta-prof-email').value.trim(),
+            vertical: document.getElementById('meta-prof-vertical').value,
+            websites
+        };
+        const res = await fetch('/api/admin/meta-profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Meta update failed');
+        if (data.profile) applyMetaProfileToForm(data.profile, null);
+        if (statusEl) statusEl.innerHTML = '<span style="color:#00a884;font-weight:700;">✅ Saved & verified directly on Meta WhatsApp!</span>';
+    } catch (err) {
+        if (statusEl) statusEl.innerHTML = `<span style="color:#ef4444;">Failed: ${err.message}</span>`;
+        alert('Meta update failed: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '🚀 Save to Meta'; }
+    }
+}
+
+async function loadAlertSettings() {
+    try {
+        const res = await fetch('/api/admin/alerts/config');
+        const data = await res.json();
+        if (!data.success) return;
+        const c = data.config || {};
+        document.getElementById('alert-email-input').value = c.email || 'sreenathc866@gmail.com';
+        document.getElementById('alert-phone-input').value = c.whatsappNumber || '919497694866';
+        document.getElementById('alert-enabled-toggle').checked = c.enabled !== false;
+        const badge = document.getElementById('alert-smtp-badge');
+        if (badge) {
+            badge.innerText = c.hasSmtpPass ? '✅ Configured' : '⚠️ Needs App Password';
+            badge.style.color = c.hasSmtpPass ? '#00a884' : '#d97706';
+        }
+        renderRecentAlertsLog(data.recent || []);
+    } catch (e) {}
+}
+
+function renderRecentAlertsLog(alerts) {
+    const logEl = document.getElementById('recent-alerts-log');
+    if (!logEl) return;
+    if (!alerts || alerts.length === 0) {
+        logEl.innerHTML = '<div style="color:var(--text-secondary);">No system errors or alerts recorded yet.</div>';
+        return;
+    }
+    logEl.innerHTML = alerts.map(a => {
+        const t = a.timestamp ? new Date(a.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+        return `
+            <div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-primary);">
+                <div style="display:flex;justify-content:space-between;gap:8px;font-weight:700;">
+                    <span style="color:#ef4444;">[${a.category || 'ALERT'}] ${a.title || ''}</span>
+                    <span style="color:var(--text-secondary);font-weight:400;white-space:nowrap;">${t}</span>
+                </div>
+                <div style="color:var(--text-primary);margin-top:2px;">${a.message || ''}</div>
+                <div style="color:var(--text-secondary);margin-top:3px;font-size:0.7rem;">📧 ${a.emailStatus || '-'} &nbsp;|&nbsp; 💬 ${a.whatsappStatus || '-'}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function saveAlertSettings(silent = false) {
+    try {
+        const email = document.getElementById('alert-email-input').value.trim();
+        const whatsappNumber = document.getElementById('alert-phone-input').value.trim();
+        const smtpPass = document.getElementById('alert-smtp-pass-input').value.trim();
+        const enabled = document.getElementById('alert-enabled-toggle').checked;
+        const res = await fetch('/api/admin/alerts/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, whatsappNumber, smtpUser: email, smtpPass, enabled })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Save failed');
+        document.getElementById('alert-smtp-pass-input').value = '';
+        await loadAlertSettings();
+        if (!silent) alert('Alert settings saved!');
+        return true;
+    } catch (err) {
+        if (!silent) alert('Failed to save alert settings: ' + err.message);
+        return false;
+    }
+}
+
+async function sendTestSystemAlert() {
+    const btn = document.getElementById('alert-test-btn');
+    if (btn) { btn.disabled = true; btn.innerText = 'Sending...'; }
+    try {
+        // Auto-save any newly entered email/phone/App Password before sending test
+        await saveAlertSettings(true);
+        const res = await fetch('/api/admin/alerts/test', { method: 'POST' });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Test failed');
+        renderRecentAlertsLog(data.recent || []);
+        const r = data.result || {};
+        alert(
+            `Test Alert Result:\n\n` +
+            `📧 Email: ${r.email?.sent ? 'Sent!' : 'Not sent (' + (r.email?.reason || 'error') + ')'}\n` +
+            `💬 WhatsApp: ${r.whatsapp?.sent ? 'Sent!' : 'Not sent (' + (r.whatsapp?.reason || 'error') + ')'}`
+        );
+    } catch (err) {
+        alert('Test alert error: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '🧪 Send Test Alert'; }
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', loadSavedWallpaper);
+} else {
+    loadSavedWallpaper();
+}
+
+window.openSettingsModal = openSettingsModal;
+window.closeSettingsModal = closeSettingsModal;
+window.switchSettingsTab = switchSettingsTab;
+window.selectWallpaperColor = selectWallpaperColor;
+window.clearWallpaperImage = clearWallpaperImage;
+window.handleWallpaperUpload = handleWallpaperUpload;
+window.previewWallpaperChanges = previewWallpaperChanges;
+window.saveWallpaperSettings = saveWallpaperSettings;
+window.resetWallpaperToDefault = resetWallpaperToDefault;
+window.loadMetaBusinessProfile = loadMetaBusinessProfile;
+window.saveMetaBusinessProfile = saveMetaBusinessProfile;
+window.uploadMetaProfilePhoto = uploadMetaProfilePhoto;
+window.saveAlertSettings = saveAlertSettings;
+window.sendTestSystemAlert = sendTestSystemAlert;
 window.onLeadSearchInput = onLeadSearchInput;
 window.clearLeadSearch = clearLeadSearch;
 window.setLeadCallStatus = setLeadCallStatus;

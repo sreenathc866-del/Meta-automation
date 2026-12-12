@@ -2,6 +2,7 @@ const { db, bucket } = require('./firebase');
 const { searchOqulixKnowledge } = require('../rag/search');
 const { generateWhatsAppResponse } = require('../ai/whatsapp-gemini');
 const { getActiveProfile } = require('./ai-profiles');
+const { sendSystemAlert } = require('./alert-notifier');
 const axios = require('axios');
 
 // In-memory set to guarantee photos are ONLY sent ONCE per phone number across the session
@@ -46,7 +47,14 @@ async function sendWhatsAppMessage(to, text) {
     console.log('[WhatsApp] Outbound message sent successfully! Response ID:', wamid);
     return wamid;
   } catch (error) {
+    const errMsg = error.response?.data?.error?.message || error.message;
     console.error('[WhatsApp] Failed to send message:', error.response?.data || error.message);
+    sendSystemAlert({
+      category: 'META',
+      title: 'WhatsApp Cloud API Message Failed',
+      message: errMsg,
+      details: `Recipient: ${to}\nCode: ${error.response?.data?.error?.code || 'N/A'}`
+    }).catch(() => {});
     return null;
   }
 }
@@ -89,7 +97,14 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
     console.log(`[WhatsApp] Outbound ${type} sent successfully! Response ID:`, wamid);
     return wamid;
   } catch (error) {
+    const errMsg = error.response?.data?.error?.message || error.message;
     console.error(`[WhatsApp] Failed to send ${type}:`, error.response?.data || error.message);
+    sendSystemAlert({
+      category: 'META',
+      title: `WhatsApp Cloud API ${type} Delivery Failed`,
+      message: errMsg,
+      details: `Recipient: ${to}\nURL: ${mediaUrl}`
+    }).catch(() => {});
     return null;
   }
 }

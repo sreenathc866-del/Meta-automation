@@ -1,6 +1,7 @@
 require('dotenv').config();
 const { GoogleGenAI } = require('@google/genai');
 const { getActiveProfile } = require('../services/ai-profiles');
+const { sendSystemAlert } = require('../services/alert-notifier');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -41,6 +42,11 @@ async function generateOqulixAnswer(question, context, conversationHistory = [])
     return response.text;
   } catch (error) {
     console.error('Error generating answer with Gemini:', error);
+    sendSystemAlert({
+      category: 'AI',
+      title: 'Voice/Web Gemini AI Error',
+      message: error.message || String(error)
+    }).catch(() => {});
     return "I'm sorry, I'm experiencing some technical difficulties right now. Can I help you with anything else or transfer you to a human agent?";
   }
 }

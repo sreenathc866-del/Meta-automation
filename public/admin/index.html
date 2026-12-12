@@ -9,64 +9,154 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#111827">
+    <meta name="theme-color" id="meta-theme-color" content="#ffffff">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=26">
+    <link rel="stylesheet" href="style.css?v=28">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 </head>
 <body>
+    <!-- Solid iOS Safe-Area Top Shield (eliminates translucent white glow behind notch/Dynamic Island) -->
+    <div id="ios-status-bar-shield" style="position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: var(--wa-header-bg); z-index: 99998; pointer-events: none;"></div>
     <style>
+        .navbar {
+            overflow: visible !important;
+            gap: 8px !important;
+        }
+        .navbar .logo {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .navbar .stats {
+            display: flex !important;
+            align-items: center !important;
+            gap: 8px !important;
+            position: relative !important;
+            flex-shrink: 0;
+        }
+        .navbar .stat-badge {
+            margin-left: 0 !important;
+            height: 32px !important;
+            padding: 0 11px !important;
+            border-radius: 999px !important;
+            font-size: 0.78rem !important;
+            font-weight: 600 !important;
+            white-space: nowrap !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 4px !important;
+            line-height: 1 !important;
+            box-sizing: border-box !important;
+        }
+        .nav-icon-btn {
+            width: 34px !important;
+            height: 34px !important;
+            padding: 0 !important;
+            border-radius: 50% !important;
+            border: none !important;
+            background: var(--wa-chip-bg) !important;
+            color: var(--wa-chip-text) !important;
+            cursor: pointer !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            flex-shrink: 0 !important;
+            outline: none !important;
+            box-sizing: border-box !important;
+        }
+        .nav-icon-btn:hover {
+            filter: brightness(0.94);
+            color: var(--text-primary) !important;
+        }
+        #logout-btn.nav-icon-btn {
+            background: rgba(239, 68, 68, 0.14) !important;
+            color: #ef4444 !important;
+        }
+        #logout-btn.nav-icon-btn:hover {
+            background: #ef4444 !important;
+            color: #ffffff !important;
+        }
+        #nav-more-btn.nav-icon-btn {
+            background: var(--wa-chip-bg) !important;
+            color: var(--text-primary) !important;
+        }
+        #enable-notif-btn {
+            height: 32px !important;
+            padding: 0 10px !important;
+            border-radius: 999px !important;
+            font-size: 0.78rem !important;
+            font-weight: 600 !important;
+            white-space: nowrap !important;
+            display: none;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 5px !important;
+            line-height: 1 !important;
+            outline: none !important;
+            box-sizing: border-box !important;
+        }
         @media (max-width: 768px) {
             .navbar {
-                padding: 8px 10px !important;
-                gap: 6px !important;
+                padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px 12px !important;
+                gap: 8px !important;
+                flex-wrap: wrap !important;
+            }
+            .navbar .logo {
+                width: 100% !important;
+                flex: 1 0 100% !important;
             }
             .navbar .stats {
                 width: 100% !important;
                 gap: 6px !important;
-                flex-wrap: wrap !important;
+                flex-wrap: nowrap !important;
                 justify-content: flex-start !important;
             }
-            .navbar .stats button:not(#top-refresh-btn):not(#theme-toggle-btn):not(#logout-btn) {
-                padding: 4px 8px !important;
-                font-size: 0.74rem !important;
-                border-radius: 5px !important;
-            }
             .navbar .stat-badge {
-                padding: 3px 7px !important;
-                font-size: 0.72rem !important;
+                height: 30px !important;
+                padding: 0 10px !important;
+                font-size: 0.75rem !important;
+            }
+            .nav-icon-btn {
+                width: 32px !important;
+                height: 32px !important;
+            }
+            #enable-notif-btn {
+                height: 30px !important;
+                padding: 0 9px !important;
+                font-size: 0.74rem !important;
+            }
+            #ai-training-panel, #ads-panel, #bulk-panel {
+                padding-top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
             }
         }
         .leads-panel .panel-header {
-            padding: 8px 12px !important;
+            padding: 8px 14px 4px 14px !important;
             min-height: 0 !important;
         }
         .leads-panel .panel-header h2 {
-            font-size: 1rem !important;
+            font-size: 1.25rem !important;
+            font-weight: 700 !important;
+            letter-spacing: -0.02em;
             white-space: nowrap !important;
             margin: 0 !important;
-        }
-        .leads-panel .panel-header .refresh-btn {
-            padding: 4px 8px !important;
-            font-size: 0.78rem !important;
-            white-space: nowrap !important;
-        }
-        .navbar {
-            overflow: visible !important;
+            color: var(--text-primary);
         }
         .navbar button {
-            transition: transform 0.12s ease, opacity 0.12s ease !important;
+            transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease !important;
             -webkit-tap-highlight-color: transparent;
         }
         .navbar button:active {
             transform: scale(0.92) !important;
-            opacity: 0.8 !important;
+            opacity: 0.85 !important;
         }
         /* Smooth native iOS scrolling (like WhatsApp) without getting stuck */
         html, body {
@@ -84,41 +174,48 @@
             overscroll-behavior-y: contain !important;
             touch-action: pan-y !important;
         }
-        @media (max-width: 768px) {
-            .navbar {
-                padding-top: max(8px, env(safe-area-inset-top)) !important;
-            }
-            #ai-training-panel, #ads-panel, #bulk-panel {
-                padding-top: max(12px, env(safe-area-inset-top)) !important;
-            }
-        }
     </style>
     <header class="navbar">
-        <div class="logo" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+        <div class="logo">
             <div style="display: flex; align-items: center; gap: 8px;">
                 <img src="/favicon-32x32.png" alt="Street Talks" style="width: 24px; height: 24px; border-radius: 4px; object-fit: contain;">
                 <span>Street Talks</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
-                <button id="theme-toggle-btn" onclick="toggleDarkMode()" style="background: transparent; border: none; color: #a1a1aa; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; transition: color 0.2s;" title="Toggle Dark Mode">
-                    <svg xmlns="http://www.w3.org/2000/svg" id="theme-icon" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 22px; height: 22px;">
+                <button id="theme-toggle-btn" class="nav-icon-btn" onclick="toggleDarkMode()" title="Toggle Dark Mode">
+                    <svg xmlns="http://www.w3.org/2000/svg" id="theme-icon" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 17px; height: 17px;">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
                     </svg>
                 </button>
-                <button id="logout-btn" onclick="logoutAdmin()" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Lock Admin Dashboard">🔒</button>
-                <button id="top-refresh-btn" onclick="window.location.reload()" style="background: transparent; border: none; color: #a1a1aa; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; font-size: 1.05rem; transition: color 0.2s;" title="Refresh Page">🔄</button>
+                <button id="logout-btn" class="nav-icon-btn" onclick="logoutAdmin()" title="Lock Admin Dashboard">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" style="width: 16px; height: 16px;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                    </svg>
+                </button>
+                <button id="top-refresh-btn" class="nav-icon-btn" onclick="window.location.reload()" title="Refresh Page">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" style="width: 16px; height: 16px;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                </button>
             </div>
         </div>
-        <div class="stats" style="display: flex; align-items: center; gap: 8px; position: relative;">
+        <div class="stats">
             <span class="stat-badge">Total: <span id="total-count">0</span></span>
             <span class="stat-badge hot-badge">🔥 <span id="hot-count">0</span> HOT</span>
-            <button id="enable-notif-btn" onclick="requestAppNotifications()" style="display: none; background: #f59e0b; color: white; border: none; padding: 5px 9px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 0.8rem; align-items: center; gap: 4px;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
-            <button id="nav-more-btn" onclick="toggleNavMoreMenu(undefined, event)" style="margin-left: auto; background: #334155; color: white; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Menu">⋮</button>
+            <button id="enable-notif-btn" onclick="requestAppNotifications()" style="background: #f59e0b; color: white; border: none; cursor: pointer;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
+            <button id="nav-more-btn" class="nav-icon-btn" onclick="toggleNavMoreMenu(undefined, event)" style="margin-left: auto;" title="Menu">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" style="width: 18px; height: 18px;">
+                    <circle cx="12" cy="5" r="2" />
+                    <circle cx="12" cy="12" r="2" />
+                    <circle cx="12" cy="19" r="2" />
+                </svg>
+            </button>
             <div id="nav-more-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 0; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.35); min-width: 240px; z-index: 99999; overflow: hidden; flex-direction: column;">
-                <button onclick="openExportExcelModal(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export Excel</button>
-                <button onclick="toggleAiTrainingPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🧠 AI Training</button>
-                <button onclick="toggleAdsPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🎯 Meta Ads</button>
-                <button onclick="toggleBulkPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 16px 20px !important; background: transparent; border: none; color: var(--text-primary); font-weight: 600; font-size: 1.08rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📣 Bulk Send</button>
+                <button onclick="openExportExcelModal(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export Excel</button>
+                <button onclick="toggleAiTrainingPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🧠 AI Training</button>
+                <button onclick="toggleAdsPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🎯 Meta Ads</button>
+                <button onclick="toggleBulkPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📣 Bulk Send</button>
+                <button onclick="openSettingsModal(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">⚙️ Settings</button>
             </div>
         </div>
         <script>
@@ -140,47 +237,59 @@
     </header>
 
     <main class="dashboard">
-        <!-- Leads List Panel -->
+        <!-- Leads List Panel (WhatsApp Chats) -->
         <section class="leads-panel">
             <div class="panel-header">
-                <h2>Recent Leads</h2>
-                <div style="display: flex; gap: 10px;">
-                    <button id="filter-inbox-btn" onclick="setFilter('INBOX')" class="refresh-btn" style="position: relative; background-color: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; padding: 4px 8px;">
-                        📥 Inbox
-                        <span id="unread-inbox-badge" style="display: none; position: absolute; top: -5px; right: -5px; background: #25d366; color: white; font-size: 0.65rem; padding: 2px 6px; border-radius: 10px; font-weight: bold; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">0</span>
-                    </button>
-                    <button id="filter-broadcasts-btn" onclick="setFilter('BROADCASTS')" class="refresh-btn" style="position: relative; background-color: transparent; color: var(--text-secondary); border: 1px solid transparent; border-radius: 4px; padding: 4px 8px;">
-                        📢 Broadcasts
-                        <span id="unread-broadcasts-badge" style="display: none; position: absolute; top: -5px; right: -5px; background: #ef4444; color: white; font-size: 0.65rem; padding: 2px 5px; border-radius: 10px; font-weight: bold;">0</span>
-                    </button>
-                    <button onclick="fetchLeads()" class="refresh-btn">🔄</button>
+                <h2>Chats</h2>
+                <button onclick="fetchLeads()" class="nav-icon-btn" style="width: 30px !important; height: 30px !important;" title="Refresh Chats">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                </button>
+            </div>
+            <div id="lead-search-wrapper" style="padding: 6px 12px 8px 12px; background: var(--bg-surface); max-height: 56px; opacity: 1; overflow: hidden; transition: max-height 0.2s ease, opacity 0.2s ease, padding 0.2s ease;">
+                <div style="display: flex; align-items: center; gap: 8px; background: var(--wa-chip-bg); border-radius: 10px; padding: 7px 12px;">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 16px; height: 16px; color: var(--text-secondary); flex-shrink: 0;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                    </svg>
+                    <input type="text" id="lead-search-input" placeholder="Search or start new chat" oninput="onLeadSearchInput(this.value)" style="border: none; outline: none; background: transparent; width: 100%; color: var(--text-primary); font-size: 0.9rem;">
+                    <button type="button" id="lead-search-clear" onclick="clearLeadSearch()" style="display: none; background: var(--text-secondary); color: white; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 0.7rem; cursor: pointer; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0;">✕</button>
                 </div>
             </div>
-            <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-surface);">
-                <div style="display: flex; align-items: center; gap: 8px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 10px; padding: 6px 10px;">
-                    <span style="font-size: 0.9rem; opacity: 0.6;">🔍</span>
-                    <input type="text" id="lead-search-input" placeholder="Search name, phone, business..." oninput="onLeadSearchInput(this.value)" style="border: none; outline: none; background: transparent; width: 100%; color: var(--text-primary); font-size: 0.88rem;">
-                    <button type="button" id="lead-search-clear" onclick="clearLeadSearch()" style="display: none; background: #9ca3af; color: white; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 0.7rem; cursor: pointer; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0;">✕</button>
-                </div>
+            <!-- Authentic WhatsApp Filter Chips -->
+            <div class="wa-filter-bar" id="wa-filter-bar">
+                <button id="filter-inbox-btn" class="wa-filter-chip active" onclick="setFilter('INBOX')">
+                    All
+                    <span id="unread-inbox-badge" style="display: none; background: #00a884; color: white; font-size: 0.68rem; padding: 1px 6px; border-radius: 10px; font-weight: 700;">0</span>
+                </button>
+                <button id="filter-unread-btn" class="wa-filter-chip" onclick="setFilter('UNREAD')">Unread</button>
+                <button id="filter-hot-btn" class="wa-filter-chip" onclick="setFilter('HOT')">🔥 HOT</button>
+                <button id="filter-not-called-btn" class="wa-filter-chip" onclick="setFilter('NOT_CALLED')">Not Called</button>
+                <button id="filter-not-taken-btn" class="wa-filter-chip" onclick="setFilter('NOT_TAKEN')">Not Taken</button>
+                <button id="filter-broadcasts-btn" class="wa-filter-chip" onclick="setFilter('BROADCASTS')">
+                    Broadcasts
+                    <span id="unread-broadcasts-badge" style="display: none; background: #ef4444; color: white; font-size: 0.68rem; padding: 1px 5px; border-radius: 10px; font-weight: 700;">0</span>
+                </button>
             </div>
             <div class="leads-list" id="leads-list">
                 <!-- Lead cards will be injected here -->
-                <div class="loading">Loading leads...</div>
+                <div class="loading" style="padding: 2rem; text-align: center; color: var(--text-secondary);">Loading chats...</div>
             </div>
         </section>
 
         <!-- Lead Detail Panel -->
         <section class="detail-panel" id="detail-panel" style="display: none;">
             <div class="detail-header">
-                <div style="display: flex; align-items: center; gap: 15px;">
-                    <button class="desktop-back-btn" onclick="goBack()" title="Back to list">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    <button class="desktop-back-btn" onclick="goBack()" title="Back to chats">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" style="width: 20px; height: 20px;">
                           <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                         </svg>
                     </button>
-                    <div>
-                        <h2 id="detail-name" style="margin: 0; font-size: 1.1rem; font-weight: 600;">Customer Name</h2>
-                        <p id="detail-phone" style="margin: 0; font-size: 0.85rem; color: #6b7280;">+91 0000000000</p>
+                    <div id="detail-avatar" class="wa-avatar wa-avatar-sm" style="background: #00a884; cursor: pointer;" onclick="openContactProfileModal()">?</div>
+                    <div style="min-width: 0; cursor: pointer;" onclick="openContactProfileModal()">
+                        <h2 id="detail-name" style="margin: 0; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Customer Name</h2>
+                        <p id="detail-phone" style="margin: 0; font-size: 0.78rem; color: var(--text-secondary);">+91 0000000000</p>
                     </div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 15px;">
@@ -962,8 +1071,14 @@
             </div>
         </div>
 
-        <div id="empty-state" class="empty-state">
-            <p>Select a lead to view details.</p>
+        <div id="empty-state" class="empty-state" style="flex-direction: column; gap: 14px; border-bottom: 6px solid #00a884; background: var(--bg-primary);">
+            <div style="width: 76px; height: 76px; border-radius: 50%; background: rgba(0, 168, 132, 0.12); display: flex; align-items: center; justify-content: center;">
+                <img src="/icon-192.png" alt="Street Talks" style="width: 48px; height: 48px; border-radius: 12px; object-fit: contain;">
+            </div>
+            <div style="text-align: center; max-width: 360px; padding: 0 1rem;">
+                <h2 style="font-size: 1.45rem; font-weight: 400; color: var(--text-primary); margin-bottom: 6px;">Street Talks WhatsApp</h2>
+                <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5;">Select a chat on the left to read messages, send voice notes, or manage leads with AI.</p>
+            </div>
         </div>
     </main>
 
@@ -1245,9 +1360,206 @@
         </div>
     </div>
 
+    <!-- WhatsApp Settings Modal (Wallpaper, Meta Business Profile, System Alerts) -->
+    <div id="settings-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 99999; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeSettingsModal()">
+        <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 14px; width: 100%; max-width: 560px; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 48px rgba(0,0,0,0.35); overflow: hidden;">
+            <!-- Header -->
+            <div style="padding: 1rem 1.25rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-size: 1.08rem; font-weight: 700; display: flex; align-items: center; gap: 8px;">⚙️ Settings</h3>
+                <button onclick="closeSettingsModal()" style="background: transparent; border: none; color: var(--text-secondary); font-size: 1.3rem; cursor: pointer; padding: 4px 8px; line-height: 1;">✕</button>
+            </div>
+
+            <!-- Tabs -->
+            <div style="display: flex; border-bottom: 1px solid var(--border-color); background: var(--bg-primary); padding: 6px 10px; gap: 6px; overflow-x: auto;">
+                <button type="button" id="set-tab-wallpaper" onclick="switchSettingsTab('wallpaper')" class="wa-filter-chip active">🎨 Chat Wallpaper</button>
+                <button type="button" id="set-tab-meta" onclick="switchSettingsTab('meta')" class="wa-filter-chip">📱 Meta Profile</button>
+                <button type="button" id="set-tab-alerts" onclick="switchSettingsTab('alerts')" class="wa-filter-chip">🚨 Alerts</button>
+            </div>
+
+            <!-- Scrollable Body -->
+            <div style="padding: 1.15rem 1.25rem; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch;">
+                <!-- TAB 1: Chat Wallpaper -->
+                <div id="set-pane-wallpaper">
+                    <div id="wp-preview-box" style="height: 135px; border-radius: 10px; border: 1px solid var(--border-color); background-color: #efeae2; background-size: cover; background-position: center; padding: 14px; display: flex; flex-direction: column; justify-content: center; gap: 8px; margin-bottom: 14px; position: relative; overflow: hidden;">
+                        <div style="align-self: flex-start; background: #ffffff; color: #111b21; padding: 6px 10px; border-radius: 0 8px 8px 8px; font-size: 0.8rem; box-shadow: 0 1px 1px rgba(0,0,0,0.12); max-width: 75%; position: relative; z-index: 1;">Hi! Can I get more details?</div>
+                        <div style="align-self: flex-end; background: #d9fdd3; color: #111b21; padding: 6px 10px; border-radius: 8px 0 8px 8px; font-size: 0.8rem; box-shadow: 0 1px 1px rgba(0,0,0,0.12); max-width: 75%; position: relative; z-index: 1;">Sure! Welcome to Street Talks. ✓✓</div>
+                    </div>
+
+                    <div style="margin-bottom: 14px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <label style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary);">Wallpaper Colors</label>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 600; color: var(--text-secondary); cursor: pointer;">
+                                <span>Custom:</span>
+                                <input type="color" id="wp-custom-color" value="#efeae2" oninput="selectWallpaperColor(this.value)" style="width: 28px; height: 24px; border: 1px solid var(--border-color); border-radius: 5px; padding: 0; background: none; cursor: pointer;">
+                            </label>
+                        </div>
+                        <div id="wp-color-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;">
+                            <button type="button" data-wp-color="default" onclick="selectWallpaperColor('default')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: linear-gradient(135deg, #efeae2 50%, #0b141a 50%); cursor: pointer; font-size: 0.72rem; font-weight: 700; color: #111; text-shadow: 0 0 4px #fff;" title="Auto Default">Auto</button>
+                            <button type="button" data-wp-color="#efeae2" onclick="selectWallpaperColor('#efeae2')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #efeae2; cursor: pointer;" title="Classic Beige"></button>
+                            <button type="button" data-wp-color="#0b141a" onclick="selectWallpaperColor('#0b141a')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #0b141a; cursor: pointer;" title="WhatsApp Dark"></button>
+                            <button type="button" data-wp-color="#0f2d2a" onclick="selectWallpaperColor('#0f2d2a')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #0f2d2a; cursor: pointer;" title="Deep Teal"></button>
+                            <button type="button" data-wp-color="#0f172a" onclick="selectWallpaperColor('#0f172a')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #0f172a; cursor: pointer;" title="Midnight Navy"></button>
+                            <button type="button" data-wp-color="#dcfce7" onclick="selectWallpaperColor('#dcfce7')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #dcfce7; cursor: pointer;" title="Soft Mint"></button>
+                            <button type="button" data-wp-color="#fef3c7" onclick="selectWallpaperColor('#fef3c7')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #fef3c7; cursor: pointer;" title="Warm Sand"></button>
+                            <button type="button" data-wp-color="#1e1b2e" onclick="selectWallpaperColor('#1e1b2e')" style="height: 36px; border-radius: 8px; border: 2px solid var(--border-color); background: #1e1b2e; cursor: pointer;" title="Dark Violet"></button>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 14px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Custom Wallpaper Photo</label>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <input type="file" id="wp-file-input" accept="image/*" onchange="handleWallpaperUpload(event)" style="flex: 1; font-size: 0.82rem; color: var(--text-primary);">
+                            <button type="button" onclick="clearWallpaperImage()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;">Remove Photo</button>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--bg-primary); border-radius: 8px;">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 600; cursor: pointer;">
+                            <input type="checkbox" id="wp-doodle-toggle" checked onchange="previewWallpaperChanges()">
+                            <span>Show WhatsApp Doodle Pattern</span>
+                        </label>
+                    </div>
+
+                    <div id="wp-save-status" style="font-size: 0.78rem; min-height: 18px; margin-bottom: 8px; font-weight: 600; color: #00a884;"></div>
+
+                    <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                        <button type="button" onclick="resetWallpaperToDefault()" style="background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">Reset Default</button>
+                        <button type="button" onclick="saveWallpaperSettings()" style="background: #00a884; color: white; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">💾 Apply Wallpaper</button>
+                    </div>
+                </div>
+
+                <!-- TAB 2: Meta Business Profile (Direct Sync to Meta) -->
+                <div id="set-pane-meta" style="display: none;">
+                    <!-- Live WhatsApp Business Identity & Profile Photo Card -->
+                    <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: var(--bg-primary); border: 1px solid var(--border-color); margin-bottom: 12px;">
+                        <div style="position: relative; flex-shrink: 0;">
+                            <img id="meta-prof-dp" src="/favicon-32x32.png" alt="Business DP" style="width: 58px; height: 58px; border-radius: 50%; object-fit: cover; border: 2px solid #00a884; background: #e5e7eb;">
+                        </div>
+                        <div style="flex: 1; min-width: 0;">
+                            <div id="meta-prof-name" style="font-weight: 700; font-size: 0.96rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Loading Meta Business...</div>
+                            <div id="meta-prof-phone" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 2px;">Fetching number...</div>
+                            <div id="meta-prof-badges" style="display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap;"></div>
+                        </div>
+                        <div style="flex-shrink: 0;">
+                            <input type="file" id="meta-prof-dp-input" accept="image/jpeg,image/png" style="display: none;" onchange="uploadMetaProfilePhoto(event)">
+                            <button type="button" id="meta-prof-dp-btn" onclick="document.getElementById('meta-prof-dp-input').click()" style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); padding: 6px 10px; border-radius: 8px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">📷 Change DP</button>
+                        </div>
+                    </div>
+
+                    <div id="meta-profile-status" style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 12px;">Changes saved here update your live WhatsApp Business Profile directly on Meta.</div>
+
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">About (WhatsApp Status Line, max 139 chars)</label>
+                        <input type="text" id="meta-prof-about" maxlength="139" placeholder="e.g. Street Talks — Kochi In-Auto Advertising" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                    </div>
+
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Description (max 512 chars)</label>
+                        <textarea id="meta-prof-desc" rows="3" maxlength="512" placeholder="Describe your business..." style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; resize: vertical;"></textarea>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Address</label>
+                            <input type="text" id="meta-prof-address" maxlength="256" placeholder="e.g. MG Road, Kochi" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Email</label>
+                            <input type="email" id="meta-prof-email" maxlength="128" placeholder="e.g. sreenathc866@gmail.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Website 1</label>
+                            <input type="url" id="meta-prof-website" placeholder="https://..." style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Website 2 (optional)</label>
+                            <input type="url" id="meta-prof-website2" placeholder="https://instagram.com/..." style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 14px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Category</label>
+                        <select id="meta-prof-vertical" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                            <option value="PROF_SERVICES">Professional Services</option>
+                            <option value="OTHER">Other</option>
+                            <option value="RETAIL">Shopping &amp; Retail</option>
+                            <option value="AUTO">Automotive</option>
+                            <option value="BEAUTY">Beauty, Spa &amp; Salon</option>
+                            <option value="APPAREL">Clothing &amp; Apparel</option>
+                            <option value="EDU">Education</option>
+                            <option value="ENTERTAIN">Entertainment</option>
+                            <option value="EVENT_PLAN">Event Planning &amp; Service</option>
+                            <option value="FINANCE">Finance &amp; Banking</option>
+                            <option value="GROCERY">Food &amp; Grocery</option>
+                            <option value="HOTEL">Hotel &amp; Lodging</option>
+                            <option value="HEALTH">Medical &amp; Health</option>
+                            <option value="NONPROFIT">Non-profit</option>
+                            <option value="RESTAURANT">Restaurant</option>
+                            <option value="TRAVEL">Travel &amp; Transportation</option>
+                        </select>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                        <button type="button" onclick="loadMetaBusinessProfile()" style="background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">🔄 Reload</button>
+                        <button type="button" id="meta-prof-save-btn" onclick="saveMetaBusinessProfile()" style="background: #00a884; color: white; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">🚀 Save to Meta</button>
+                    </div>
+                </div>
+
+                <!-- TAB 3: Automatic System Alerts -->
+                <div id="set-pane-alerts" style="display: none;">
+                    <div style="padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); font-size: 0.8rem; margin-bottom: 12px; line-height: 1.45;">
+                        🚨 Automatically sends an <b>urgent Email + WhatsApp alert</b> whenever a <b>Server crash</b>, <b>Meta API error</b>, or <b>Gemini AI failure</b> occurs.
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Alert Email</label>
+                            <input type="email" id="alert-email-input" value="sreenathc866@gmail.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Alert WhatsApp Number</label>
+                            <input type="text" id="alert-phone-input" value="919497694866" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">
+                            <span>Gmail App Password (for Email Alerts)</span>
+                            <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
+                        </label>
+                        <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px;">Google Account → Security → 2-Step Verification → App passwords</div>
+                    </div>
+
+                    <div style="margin-bottom: 14px;">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer;">
+                            <input type="checkbox" id="alert-enabled-toggle" checked>
+                            <span>Enable Automatic Error Alerts</span>
+                        </label>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
+                        <button type="button" onclick="saveAlertSettings()" style="flex: 1; background: #00a884; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">💾 Save Alert Settings</button>
+                        <button type="button" id="alert-test-btn" onclick="sendTestSystemAlert()" style="flex: 1; background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">🧪 Send Test Alert</button>
+                    </div>
+
+                    <div style="border-top: 1px solid var(--border-color); padding-top: 10px;">
+                        <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Recent System Alerts</div>
+                        <div id="recent-alerts-log" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; font-size: 0.76rem;">
+                            <div style="color: var(--text-secondary);">No recent alerts.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=47"></script>
+    <script src="app.js?v=51"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

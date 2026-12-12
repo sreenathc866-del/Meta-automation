@@ -139,6 +139,7 @@ async function processSequentially(phoneNumber, task) {
 // --------------------------------------------------------
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // WebSocket server for browser voice endpoints
@@ -1060,6 +1061,229 @@ app.delete('/api/admin/ai-profiles/:id', (req, res) => {
 });
 
 // ============================================
+// Meta WhatsApp Business Profile Settings API (Direct Sync to Meta)
+// ============================================
+const alertNotifier = require('./src/services/alert-notifier');
+
+app.get('/api/admin/meta-profile', async (req, res) => {
+  try {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    if (!token || !phoneId) {
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in server configuration.' });
+    }
+    const [profileRes, phoneRes] = await Promise.all([
+      axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+        params: {
+          fields: 'about,address,description,email,profile_picture_url,websites,vertical',
+          access_token: token
+        }
+      }),
+      axios.get(`https://graph.facebook.com/v20.0/${phoneId}`, {
+        params: {
+          fields: 'verified_name,display_phone_number,quality_rating,status',
+          access_token: token
+        }
+      }).catch(() => ({ data: {} }))
+    ]);
+    const profile = profileRes.data?.data?.[0] || {};
+    const phoneInfo = phoneRes.data || {};
+    res.json({ success: true, profile, phoneInfo });
+  } catch (err) {
+    const msg = err.response?.data?.error?.message || err.message;
+    console.error('[Meta Profile GET Error]:', msg);
+    alertNotifier.sendSystemAlert({
+      category: 'META',
+      title: 'Failed to Load Meta WhatsApp Profile',
+      message: msg
+    }).catch(() => {});
+    res.status(500).json({ error: msg });
+  }
+});
+
+app.post('/api/admin/meta-profile', async (req, res) => {
+  try {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    if (!token || !phoneId) {
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in server configuration.' });
+    }
+
+    const { about, address, description, email, vertical, websites } = req.body;
+    const payload = { messaging_product: 'whatsapp' };
+    if (about !== undefined && String(about).trim() !== '') payload.about = String(about).trim().slice(0, 139);
+    if (address !== undefined) payload.address = String(address).trim().slice(0, 256);
+    if (description !== undefined) payload.description = String(description).trim().slice(0, 512);
+    if (email !== undefined && String(email).trim() !== '') payload.email = String(email).trim().slice(0, 128);
+    if (vertical && String(vertical).trim() !== '') payload.vertical = String(vertical).trim();
+    if (websites !== undefined) {
+      const cleanList = (Array.isArray(websites) ? websites : [websites])
+        .map(w => String(w || '').trim())
+        .filter(Boolean)
+        .map(w => (/^https?:\/\//i.test(w) ? w : `https://${w}`))
+        .slice(0, 2);
+      if (cleanList.length > 0) payload.websites = cleanList;
+    }
+
+    const metaRes = await axios.post(
+      `https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`,
+      payload,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+
+    // Re-fetch live profile from Meta to confirm saved values
+    let updatedProfile = null;
+    try {
+      const checkRes = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+        params: {
+          fields: 'about,address,description,email,profile_picture_url,websites,vertical',
+          access_token: token
+        }
+      });
+      updatedProfile = checkRes.data?.data?.[0] || null;
+    } catch (e) {}
+
+    res.json({ success: true, metaResponse: metaRes.data, profile: updatedProfile });
+  } catch (err) {
+    const msg = err.response?.data?.error?.error_user_msg || err.response?.data?.error?.message || err.message;
+    console.error('[Meta Profile POST Error]:', err.response?.data || err.message);
+    alertNotifier.sendSystemAlert({
+      category: 'META',
+      title: 'Failed to Update Meta WhatsApp Profile',
+      message: msg
+    }).catch(() => {});
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Upload new WhatsApp Business Profile Picture directly to Meta via Resumable Upload API
+app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, res) => {
+  try {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    if (!token || !phoneId) {
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing.' });
+    }
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: 'Please select a JPEG or PNG image file.' });
+    }
+    const mimeType = req.file.mimetype === 'image/png' ? 'image/png' : 'image/jpeg';
+
+    // Step 1: Discover Meta App ID for this token
+    const appRes = await axios.get('https://graph.facebook.com/v20.0/app', {
+      params: { access_token: token }
+    });
+    const appId = appRes.data?.id;
+    if (!appId) throw new Error('Could not resolve Meta App ID from WhatsApp token.');
+
+    // Step 2: Start Resumable Upload session
+    const sessionRes = await axios.post(
+      `https://graph.facebook.com/v20.0/${appId}/uploads`,
+      null,
+      {
+        params: {
+          file_length: req.file.buffer.length,
+          file_type: mimeType,
+          access_token: token
+        }
+      }
+    );
+    const uploadSessionId = sessionRes.data?.id;
+    if (!uploadSessionId) throw new Error('Failed to create Meta upload session.');
+
+    // Step 3: Upload image binary bytes to get profile_picture_handle
+    const uploadRes = await axios.post(
+      `https://graph.facebook.com/v20.0/${uploadSessionId}`,
+      req.file.buffer,
+      {
+        headers: {
+          Authorization: `OAuth ${token}`,
+          file_offset: 0,
+          'Content-Type': mimeType
+        },
+        maxBodyLength: Infinity
+      }
+    );
+    const handle = uploadRes.data?.h;
+    if (!handle) throw new Error('Meta upload did not return a profile_picture_handle.');
+
+    // Step 4: Apply handle to WhatsApp Business Profile on Meta
+    await axios.post(
+      `https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`,
+      {
+        messaging_product: 'whatsapp',
+        profile_picture_handle: handle
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+
+    // Re-fetch new profile picture URL from Meta
+    const checkRes = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+      params: { fields: 'profile_picture_url', access_token: token }
+    });
+    const newUrl = checkRes.data?.data?.[0]?.profile_picture_url || '';
+
+    res.json({ success: true, profile_picture_url: newUrl });
+  } catch (err) {
+    const msg = err.response?.data?.error?.error_user_msg || err.response?.data?.error?.message || err.message;
+    console.error('[Meta Profile Photo Error]:', err.response?.data || err.message);
+    alertNotifier.sendSystemAlert({
+      category: 'META',
+      title: 'Failed to Update Meta WhatsApp Profile Picture',
+      message: msg
+    }).catch(() => {});
+    res.status(500).json({ error: msg });
+  }
+});
+
+// ============================================
+// System Alerts Settings & Test API (Email + WhatsApp)
+// ============================================
+app.get('/api/admin/alerts/config', async (req, res) => {
+  try {
+    const config = alertNotifier.getAlertConfigSafe();
+    const recent = await alertNotifier.getRecentAlerts(20);
+    res.json({ success: true, config, recent });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/alerts/config', async (req, res) => {
+  try {
+    const config = await alertNotifier.saveAlertConfig(req.body || {});
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/alerts/test', async (req, res) => {
+  try {
+    const result = await alertNotifier.sendSystemAlert({
+      category: 'TEST',
+      title: 'Test System Alert from Street Talks Settings',
+      message: 'This is a test alert confirming your Email (sreenathc866@gmail.com) and WhatsApp (9497694866) monitoring notifications are active.',
+      force: true
+    });
+    const recent = await alertNotifier.getRecentAlerts(20);
+    res.json({ success: true, result, recent });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ============================================
 // WebSocket Routing
 // ============================================
 server.on('upgrade', (request, socket, head) => {
@@ -1221,6 +1445,40 @@ app.post('/api/test-voice', upload.single('audio'), async (req, res) => {
     console.error("Error processing complete voice pipeline request:", error);
     res.status(500).json({ error: error.message || "Internal Server Error" });
   }
+});
+
+// Express global unhandled route error handler -> auto-alerts Admin
+app.use((err, req, res, next) => {
+  console.error('[Server Unhandled Express Error]:', err);
+  alertNotifier.sendSystemAlert({
+    category: 'SERVER',
+    title: `API Error on ${req.method} ${req.originalUrl}`,
+    message: err.message || String(err),
+    details: err.stack ? String(err.stack).slice(0, 600) : ''
+  }).catch(() => {});
+  res.status(500).json({ error: err.message || 'Internal Server Error' });
+});
+
+// Process-level crash / unhandled rejection watchers
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  console.error('[Process unhandledRejection]:', reason);
+  alertNotifier.sendSystemAlert({
+    category: 'SERVER',
+    title: 'Unhandled Promise Rejection on Server',
+    message: msg,
+    details: reason instanceof Error && reason.stack ? String(reason.stack).slice(0, 600) : ''
+  }).catch(() => {});
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Process uncaughtException]:', err);
+  alertNotifier.sendSystemAlert({
+    category: 'SERVER',
+    title: 'Uncaught Exception on Server',
+    message: err.message || String(err),
+    details: err.stack ? String(err.stack).slice(0, 600) : ''
+  }).catch(() => {});
 });
 
 const PORT = process.env.PORT || 3000;
