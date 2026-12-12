@@ -374,11 +374,13 @@ function renderLeads() {
                </div>`
             : '';
         
-        // Check if customer was called
-        const isCalled = lead.called === true;
-        const calledBadgeHtml = isCalled 
-            ? `<span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(16, 185, 129, 0.3);">📞 Called</span>` 
-            : `<span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(239, 68, 68, 0.3);">Not Called</span>`;
+        // Check call status ('CALLED', 'NOT_TAKEN', 'NOT_CALLED')
+        const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+        const calledBadgeHtml = callStatus === 'CALLED'
+            ? `<span style="background: rgba(16, 185, 129, 0.15); color: #059669; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(16, 185, 129, 0.3);">📞 Called</span>`
+            : (callStatus === 'NOT_TAKEN'
+                ? `<span style="background: rgba(245, 158, 11, 0.15); color: #d97706; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(245, 158, 11, 0.3);">📵 Not Taken</span>`
+                : `<span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; font-size: 0.68rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid rgba(239, 68, 68, 0.3);">Not Called</span>`);
 
         card.innerHTML = `
             <div class="lead-header" style="display: flex; justify-content: space-between; align-items: center;">
@@ -551,10 +553,13 @@ async function loadLeadDetail(lead) {
     // Populate header details
     document.getElementById('detail-name').innerText = lead.customer_name || 'Unknown User';
     document.getElementById('detail-phone').innerText = lead.phone_number;
-    const isLeadCalled = lead.called === true;
-    const calledHeaderBadge = isLeadCalled 
-        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>` 
-        : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`;
+    const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+    const isLeadCalled = callStatus === 'CALLED';
+    const calledHeaderBadge = callStatus === 'CALLED'
+        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+        : (callStatus === 'NOT_TAKEN'
+            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
+            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
     document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>`;
     
     // Update menu text & icon for called status
@@ -3260,6 +3265,44 @@ window.focusLocationOnMap = focusLocationOnMap;
 window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
 window.removeSelectedInterest = removeSelectedInterest;
+async function setLeadCallStatus(status) {
+    const dropdown = document.getElementById('chat-menu-dropdown');
+    if (dropdown) dropdown.style.display = 'none';
+    if (!currentLeadId) return;
+
+    const currentLead = allLeadsCache.find(l => l.id === currentLeadId);
+    try {
+        const response = await fetch(`/api/admin/leads/${currentLeadId}/called`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ call_status: status })
+        });
+        const resData = await response.json();
+        if (resData.success) {
+            if (currentLead) {
+                currentLead.called = resData.called;
+                currentLead.call_status = resData.call_status;
+                currentLead.called_at = resData.called ? new Date().toISOString() : null;
+            }
+            renderLeads();
+            const cs = resData.call_status;
+            const calledHeaderBadge = cs === 'CALLED'
+                ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+                : (cs === 'NOT_TAKEN'
+                    ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
+                    : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
+            const detailBadges = document.getElementById('detail-badges');
+            if (detailBadges && currentLead) {
+                detailBadges.innerHTML = `${calledHeaderBadge} <span class="status-badge ${currentLead.lead_status}">${currentLead.lead_status}</span>`;
+            }
+            updateMenuCalledState(resData.called);
+        }
+    } catch (err) {
+        console.error('Error setting call status:', err);
+    }
+}
+
+window.setLeadCallStatus = setLeadCallStatus;
 window.openExportExcelModal = openExportExcelModal;
 window.closeExportExcelModal = closeExportExcelModal;
 window.exportLeadsToExcel = exportLeadsToExcel;

@@ -560,23 +560,33 @@ app.post('/api/admin/leads/:id/read', async (req, res) => {
   }
 });
 
-// Toggle called status for a lead
+// Toggle or set call status ('CALLED', 'NOT_TAKEN', 'NOT_CALLED') for a lead
 app.post('/api/admin/leads/:id/called', async (req, res) => {
   try {
     const { id } = req.params;
-    const { called } = req.body;
+    const { called, call_status } = req.body;
     const leadRef = db.collection('leads').doc(id);
     const doc = await leadRef.get();
     if (!doc.exists) return res.status(404).json({ error: 'Lead not found' });
-    
-    const newCalledStatus = (typeof called === 'boolean') ? called : !(doc.data().called === true);
+
+    let nextCallStatus = call_status;
+    let newCalledStatus = false;
+
+    if (nextCallStatus && ['CALLED', 'NOT_TAKEN', 'NOT_CALLED'].includes(nextCallStatus)) {
+      newCalledStatus = nextCallStatus === 'CALLED';
+    } else {
+      newCalledStatus = (typeof called === 'boolean') ? called : !(doc.data().called === true);
+      nextCallStatus = newCalledStatus ? 'CALLED' : 'NOT_CALLED';
+    }
+
     await leadRef.update({
       called: newCalledStatus,
+      call_status: nextCallStatus,
       called_at: newCalledStatus ? new Date().toISOString() : null
     });
-    res.json({ success: true, called: newCalledStatus });
+    res.json({ success: true, called: newCalledStatus, call_status: nextCallStatus });
   } catch (error) {
-    console.error('Error toggling called status:', error);
+    console.error('Error updating call status:', error);
     res.status(500).json({ error: error.message });
   }
 });
