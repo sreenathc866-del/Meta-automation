@@ -156,6 +156,13 @@
                     <button onclick="fetchLeads()" class="refresh-btn">🔄</button>
                 </div>
             </div>
+            <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-color); background: var(--bg-surface);">
+                <div style="display: flex; align-items: center; gap: 8px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 10px; padding: 6px 10px;">
+                    <span style="font-size: 0.9rem; opacity: 0.6;">🔍</span>
+                    <input type="text" id="lead-search-input" placeholder="Search name, phone, business..." oninput="onLeadSearchInput(this.value)" style="border: none; outline: none; background: transparent; width: 100%; color: var(--text-primary); font-size: 0.88rem;">
+                    <button type="button" id="lead-search-clear" onclick="clearLeadSearch()" style="display: none; background: #9ca3af; color: white; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 0.7rem; cursor: pointer; align-items: center; justify-content: center; line-height: 1; flex-shrink: 0;">✕</button>
+                </div>
+            </div>
             <div class="leads-list" id="leads-list">
                 <!-- Lead cards will be injected here -->
                 <div class="loading">Loading leads...</div>
@@ -1240,7 +1247,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=46"></script>
+    <script src="app.js?v=47"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

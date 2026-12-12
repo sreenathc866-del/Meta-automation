@@ -229,6 +229,7 @@ document.addEventListener('DOMContentLoaded', () => {
 let currentLeadId = null;
 let isAiPaused = false;
 let currentFilter = 'INBOX'; // 'INBOX' or 'BROADCASTS'
+let currentSearchQuery = '';
 let allLeadsCache = [];
 
 function setFilter(filterType) {
@@ -344,6 +345,14 @@ function renderLeads() {
     } else {
         // INBOX mode: Show everything EXCEPT 'BROADCAST' status
         leadsToRender = allLeadsCache.filter(l => l.lead_status !== 'BROADCAST');
+    }
+
+    if (currentSearchQuery) {
+        const q = currentSearchQuery.toLowerCase();
+        leadsToRender = leadsToRender.filter(l => {
+            const haystack = `${l.customer_name || ''} ${l.phone_number || ''} ${l.business_type || ''} ${l.service_required || ''} ${l.last_message || ''}`.toLowerCase();
+            return haystack.includes(q);
+        });
     }
     
     leadsToRender.forEach(lead => {
@@ -3302,6 +3311,24 @@ async function setLeadCallStatus(status) {
     }
 }
 
+function onLeadSearchInput(val) {
+    currentSearchQuery = (val || '').trim();
+    const clearBtn = document.getElementById('lead-search-clear');
+    if (clearBtn) clearBtn.style.display = currentSearchQuery ? 'flex' : 'none';
+    renderLeads();
+}
+
+function clearLeadSearch() {
+    currentSearchQuery = '';
+    const input = document.getElementById('lead-search-input');
+    const clearBtn = document.getElementById('lead-search-clear');
+    if (input) input.value = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderLeads();
+}
+
+window.onLeadSearchInput = onLeadSearchInput;
+window.clearLeadSearch = clearLeadSearch;
 window.setLeadCallStatus = setLeadCallStatus;
 window.openExportExcelModal = openExportExcelModal;
 window.closeExportExcelModal = closeExportExcelModal;
