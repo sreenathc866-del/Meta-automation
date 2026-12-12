@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=28">
+    <link rel="stylesheet" href="style.css?v=31">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -346,7 +346,7 @@
                         </svg>
                     </button>
 
-                    <input type="text" id="admin-reply-input" class="admin-input" placeholder="Type a message..." autocomplete="off">
+                    <input type="text" id="admin-reply-input" class="admin-input" placeholder="Type a message..." autocomplete="off" enterkeyhint="send" style="font-size: 16px;">
                     
                     <button class="voice-btn" id="voice-record-btn" onclick="toggleVoiceRecording()" title="Tap to Record Audio">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
@@ -1118,6 +1118,8 @@
                 <span style="font-size: 1.35rem; font-weight: 700; letter-spacing: -0.4px; color: #ffffff;">Street Talks</span>
             </div>
             
+            <!-- Main Keypad View -->
+            <div id="pin-keypad-view" style="display: flex; flex-direction: column; align-items: center; width: 100%;">
             <div style="font-size: 1.3rem; font-weight: 600; margin-bottom: 6px; letter-spacing: -0.3px;">Enter Passcode</div>
             <div style="font-size: 0.85rem; color: rgba(255, 255, 255, 0.6); margin-bottom: 26px; text-align: center;">Enter your 6-digit security PIN</div>
 
@@ -1187,6 +1189,41 @@
                         <line x1="12" y1="9" x2="18" y2="15"></line>
                     </svg>
                 </button>
+            </div>
+
+            <button type="button" onclick="openForgotPinView()" style="margin-top: 22px; background: transparent; border: none; color: rgba(255,255,255,0.68); font-size: 0.86rem; font-weight: 500; cursor: pointer; padding: 6px 12px; text-decoration: underline; text-underline-offset: 3px;">Forgot PIN?</button>
+            </div>
+
+            <!-- Forgot PIN OTP Reset View (Dynamic Email + WhatsApp OTP) -->
+            <div id="forgot-pin-view" style="display: none; width: 100%; background: #141416; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 20px; box-sizing: border-box;">
+                <div style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px; text-align: center;">Reset 6-Digit PIN</div>
+                <div id="forgot-pin-hint" style="font-size: 0.78rem; color: rgba(255,255,255,0.65); text-align: center; margin-bottom: 14px; line-height: 1.4;">We will send a 6-digit OTP to your configured owner Email &amp; WhatsApp.</div>
+                <div id="forgot-pin-status" style="min-height: 18px; font-size: 0.78rem; text-align: center; margin-bottom: 12px; font-weight: 600;"></div>
+
+                <!-- Step 1: Request OTP -->
+                <div id="forgot-pin-step1">
+                    <button type="button" id="forgot-send-otp-btn" onclick="requestForgotPinOtp()" style="width: 100%; background: #00a884; color: #ffffff; border: none; padding: 12px; border-radius: 10px; font-size: 0.92rem; font-weight: 700; cursor: pointer;">📩 Send 6-Digit Reset OTP</button>
+                </div>
+
+                <!-- Step 2: Verify OTP & Set New PIN -->
+                <div id="forgot-pin-step2" style="display: none; flex-direction: column; gap: 10px;">
+                    <div>
+                        <label style="display: block; font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-bottom: 4px;">6-Digit OTP Code</label>
+                        <input type="text" id="forgot-otp-input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit OTP" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #1c1c1e; color: #ffffff; font-size: 16px; letter-spacing: 4px; text-align: center; box-sizing: border-box;">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-bottom: 4px;">New 6-Digit PIN</label>
+                        <input type="password" id="forgot-new-pin-input" inputmode="numeric" maxlength="6" placeholder="••••••" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #1c1c1e; color: #ffffff; font-size: 16px; letter-spacing: 4px; text-align: center; box-sizing: border-box;">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.75rem; color: rgba(255,255,255,0.7); margin-bottom: 4px;">Confirm New 6-Digit PIN</label>
+                        <input type="password" id="forgot-confirm-pin-input" inputmode="numeric" maxlength="6" placeholder="••••••" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #1c1c1e; color: #ffffff; font-size: 16px; letter-spacing: 4px; text-align: center; box-sizing: border-box;">
+                    </div>
+                    <button type="button" id="forgot-verify-btn" onclick="submitForgotPinReset()" style="width: 100%; background: #00a884; color: #ffffff; border: none; padding: 11px; border-radius: 10px; font-size: 0.92rem; font-weight: 700; cursor: pointer; margin-top: 2px;">🔓 Reset PIN &amp; Unlock</button>
+                    <button type="button" onclick="requestForgotPinOtp()" style="width: 100%; background: transparent; color: rgba(255,255,255,0.75); border: 1px solid rgba(255,255,255,0.18); padding: 8px; border-radius: 10px; font-size: 0.8rem; cursor: pointer;">↻ Resend OTP</button>
+                </div>
+
+                <button type="button" onclick="closeForgotPinView()" style="width: 100%; margin-top: 12px; background: transparent; border: none; color: rgba(255,255,255,0.6); font-size: 0.82rem; cursor: pointer; padding: 6px;">← Back to Passcode</button>
             </div>
         </div>
     </div>
@@ -1371,9 +1408,10 @@
 
             <!-- Tabs -->
             <div style="display: flex; border-bottom: 1px solid var(--border-color); background: var(--bg-primary); padding: 6px 10px; gap: 6px; overflow-x: auto;">
-                <button type="button" id="set-tab-wallpaper" onclick="switchSettingsTab('wallpaper')" class="wa-filter-chip active">🎨 Chat Wallpaper</button>
+                <button type="button" id="set-tab-wallpaper" onclick="switchSettingsTab('wallpaper')" class="wa-filter-chip active">🎨 Wallpaper</button>
                 <button type="button" id="set-tab-meta" onclick="switchSettingsTab('meta')" class="wa-filter-chip">📱 Meta Profile</button>
                 <button type="button" id="set-tab-alerts" onclick="switchSettingsTab('alerts')" class="wa-filter-chip">🚨 Alerts</button>
+                <button type="button" id="set-tab-security" onclick="switchSettingsTab('security')" class="wa-filter-chip">🔐 Security</button>
             </div>
 
             <!-- Scrollable Body -->
@@ -1508,30 +1546,30 @@
                     </div>
                 </div>
 
-                <!-- TAB 3: Automatic System Alerts -->
+                <!-- TAB 3: Automatic System Alerts & Recovery Contacts -->
                 <div id="set-pane-alerts" style="display: none;">
                     <div style="padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); font-size: 0.8rem; margin-bottom: 12px; line-height: 1.45;">
-                        🚨 Automatically sends an <b>urgent Email + WhatsApp alert</b> whenever a <b>Server crash</b>, <b>Meta API error</b>, or <b>Gemini AI failure</b> occurs.
+                        🚨 Used automatically for <b>Server / Meta / AI Error Alerts</b> AND <b>Forgot PIN OTP Resets</b> (zero coding needed for any business).
                     </div>
 
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                         <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Alert Email</label>
-                            <input type="email" id="alert-email-input" value="sreenathc866@gmail.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Alert / Recovery Email</label>
+                            <input type="email" id="alert-email-input" placeholder="owner@company.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
                         </div>
                         <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Alert WhatsApp Number</label>
-                            <input type="text" id="alert-phone-input" value="919497694866" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Personal WhatsApp</label>
+                            <input type="text" id="alert-phone-input" placeholder="e.g. 919876543210" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
                         </div>
                     </div>
 
                     <div style="margin-bottom: 10px;">
                         <label style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">
-                            <span>Gmail App Password (for Email Alerts)</span>
+                            <span>Gmail App Password (for Email Alerts &amp; OTP)</span>
                             <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
                         </label>
                         <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
-                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px;">Google Account → Security → 2-Step Verification → App passwords</div>
+                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px;">Leave email blank to auto-use your Meta Business Profile email. App password: Google Account → Security → App passwords.</div>
                     </div>
 
                     <div style="margin-bottom: 14px;">
@@ -1553,13 +1591,46 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- TAB 4: Security (Change 6-Digit Passcode) -->
+                <div id="set-pane-security" style="display: none;">
+                    <div style="padding: 10px 12px; border-radius: 8px; background: rgba(0, 168, 132, 0.1); border: 1px solid rgba(0, 168, 132, 0.25); font-size: 0.8rem; margin-bottom: 14px; line-height: 1.45;">
+                        🔐 Change your <b>6-digit Admin Passcode</b> anytime. Saved securely in Firebase so it stays permanent even after server restarts.
+                    </div>
+
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Current 6-Digit PIN</label>
+                        <input type="password" id="sec-current-pin" inputmode="numeric" maxlength="6" placeholder="••••••" style="width: 100%; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 16px; letter-spacing: 4px;">
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">New 6-Digit PIN</label>
+                            <input type="password" id="sec-new-pin" inputmode="numeric" maxlength="6" placeholder="••••••" style="width: 100%; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 16px; letter-spacing: 4px;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Confirm New PIN</label>
+                            <input type="password" id="sec-confirm-pin" inputmode="numeric" maxlength="6" placeholder="••••••" style="width: 100%; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 16px; letter-spacing: 4px;">
+                        </div>
+                    </div>
+
+                    <div id="sec-pin-status" style="min-height: 18px; font-size: 0.8rem; font-weight: 600; margin-bottom: 10px;"></div>
+
+                    <button type="button" id="sec-save-pin-btn" onclick="changeAdminPin()" style="width: 100%; background: #00a884; color: white; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 700; font-size: 0.88rem; cursor: pointer; margin-bottom: 14px;">🔐 Update 6-Digit PIN</button>
+
+                    <div style="padding: 10px 12px; border-radius: 8px; background: var(--bg-primary); border: 1px solid var(--border-color); font-size: 0.78rem; color: var(--text-secondary); line-height: 1.5;">
+                        <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 3px;">Forgot PIN Recovery Channels</div>
+                        <div id="sec-recovery-summary">Synced automatically from your Alerts tab / Meta Profile.</div>
+                        <button type="button" onclick="switchSettingsTab('alerts')" style="margin-top: 6px; background: transparent; border: none; color: #00a884; font-weight: 700; font-size: 0.78rem; cursor: pointer; padding: 0;">Edit Recovery Email &amp; WhatsApp →</button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=51"></script>
+    <script src="app.js?v=55"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

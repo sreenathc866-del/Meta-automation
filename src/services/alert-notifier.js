@@ -3,64 +3,132 @@ const axios = require('axios');
 const nodemailer = require('nodemailer');
 const { db } = require('./firebase');
 
-const DEFAULT_ALERT_EMAIL = process.env.ALERT_EMAIL || 'sreenathc866@gmail.com';
-const DEFAULT_ALERT_PHONE = process.env.ALERT_WHATSAPP_NUMBER || '919497694866';
+const ENV_ALERT_EMAIL = (process.env.ALERT_EMAIL || '').trim();
+const ENV_ALERT_PHONE = (process.env.ALERT_WHATSAPP_NUMBER || '').trim();
 const COOLDOWN_MS = 5 * 60 * 1000; // 5-minute cooldown per unique error key to prevent spam
 
 const recentAlertTimestamps = new Map();
 let isSendingAlert = false;
-
-let cachedConfig = {
-  email: DEFAULT_ALERT_EMAIL,
-  whatsappNumber: normalizePhone(DEFAULT_ALERT_PHONE),
-  smtpUser: process.env.ALERT_SMTP_USER || process.env.GMAIL_USER || DEFAULT_ALERT_EMAIL,
-  smtpPass: process.env.ALERT_SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '',
-  enabled: true
-};
+let firestoreLoaded = false;
 
 function normalizePhone(num) {
   const digits = String(num || '').replace(/\D/g, '');
-  if (!digits) return '919497694866';
+  if (!digits) return '';
   if (digits.length === 10) return `91${digits}`;
   return digits;
 }
 
-// Load saved alert config from Firestore on startup
-(async function loadAlertConfigFromFirestore() {
+function maskEmail(email) {
+  const clean = String(email || '').trim();
+  const at = clean.indexOf('@');
+  if (at <= 0) return '';
+  const user = clean.slice(0, at);
+  const domain = clean.slice(at);
+  const visible = user.length <= 2 ? user[0] : user.slice(0, 2);
+  return `${visible}***${domain}`;
+}
+
+function maskPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 4) return '';
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+let cachedConfig = {
+  email: ENV_ALERT_EMAIL,
+  whatsappNumber: normalizePhone(ENV_ALERT_PHONE),
+  smtpUser: (process.env.ALERT_SMTP_USER || process.env.GMAIL_USER || ENV_ALERT_EMAIL).trim(),
+  smtpPass: (process.env.ALERT_SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, ''),
+  enabled: true
+};
+
+// Auto-discover business email directly from connected Meta WhatsApp Business Profile when not configured
+async function fetchMetaProfileEmailFallback() {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
+  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  if (!token || !phoneId) return '';
   try {
-    const doc = await db.collection('ai_settings').doc('alerts').get();
-    if (doc.exists) {
-      const data = doc.data();
-      cachedConfig = {
-        email: data.email || cachedConfig.email,
-        whatsappNumber: normalizePhone(data.whatsappNumber || cachedConfig.whatsappNumber),
-        smtpUser: data.smtpUser || cachedConfig.smtpUser,
-        smtpPass: data.smtpPass || cachedConfig.smtpPass,
-        enabled: data.enabled !== false
-      };
-      console.log(`[Alerts] Loaded alert config from Firestore -> Email: ${cachedConfig.email}, WhatsApp: ${cachedConfig.whatsappNumber}`);
-    }
-  } catch (err) {
-    console.warn('[Alerts] Firestore config load skipped:', err.message);
+    const res = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+      params: { fields: 'email', access_token: token },
+      timeout: 8000
+    });
+    return (res.data?.data?.[0]?.email || '').trim();
+  } catch (e) {
+    return '';
   }
-})();
+}
+
+async function ensureConfigLoaded() {
+  if (!firestoreLoaded) {
+    try {
+      const doc = await db.collection('ai_settings').doc('alerts').get();
+      if (doc.exists) {
+        const data = doc.data();
+        cachedConfig = {
+          email: (data.email !== undefined ? data.email : cachedConfig.email).trim(),
+          whatsappNumber: normalizePhone(data.whatsappNumber !== undefined ? data.whatsappNumber : cachedConfig.whatsappNumber),
+          smtpUser: (data.smtpUser || data.email || cachedConfig.smtpUser || '').trim(),
+          smtpPass: (data.smtpPass || cachedConfig.smtpPass || '').replace(/\s+/g, ''),
+          enabled: data.enabled !== false
+        };
+        firestoreLoaded = true;
+        console.log(`[Alerts] Loaded alert config from Firestore -> Email: ${cachedConfig.email || '(auto)'}, WhatsApp: ${cachedConfig.whatsappNumber || '(not set)'}`);
+      } else {
+        firestoreLoaded = true;
+      }
+    } catch (err) {
+      console.warn('[Alerts] Firestore config load skipped:', err.message);
+    }
+  }
+
+  // Zero-code fallback: if no email set in Settings or .env, auto-read Business Email from Meta Cloud API
+  if (!cachedConfig.email) {
+    const metaEmail = await fetchMetaProfileEmailFallback();
+    if (metaEmail) {
+      cachedConfig.email = metaEmail;
+      if (!cachedConfig.smtpUser) cachedConfig.smtpUser = metaEmail;
+      console.log(`[Alerts] Auto-discovered Business Email from Meta Cloud API: ${metaEmail}`);
+    }
+  }
+  return cachedConfig;
+}
+
+// Kick off background load on startup
+ensureConfigLoaded().catch(() => {});
 
 function getAlertConfigSafe() {
   return {
     email: cachedConfig.email,
     whatsappNumber: cachedConfig.whatsappNumber,
     smtpUser: cachedConfig.smtpUser,
-    hasSmtpPass: Boolean(cachedConfig.smtpPass),
-    enabled: cachedConfig.enabled
+    hasSmtpPass: Boolean(cachedConfig.smtpPass || process.env.RESEND_API_KEY),
+    enabled: cachedConfig.enabled,
+    maskedEmail: maskEmail(cachedConfig.email),
+    maskedPhone: maskPhone(cachedConfig.whatsappNumber)
   };
 }
 
+async function getAlertConfigSafeAsync() {
+  await ensureConfigLoaded();
+  return getAlertConfigSafe();
+}
+
 async function saveAlertConfig({ email, whatsappNumber, smtpUser, smtpPass, enabled }) {
+  await ensureConfigLoaded();
+  const nextEmail = email !== undefined ? String(email).trim() : cachedConfig.email;
+  const nextPhone = whatsappNumber !== undefined ? normalizePhone(whatsappNumber) : cachedConfig.whatsappNumber;
+  const nextSmtpUser = (smtpUser !== undefined && String(smtpUser).trim() !== '')
+    ? String(smtpUser).trim()
+    : (nextEmail || cachedConfig.smtpUser);
+  const nextSmtpPass = (smtpPass && String(smtpPass).trim() !== '')
+    ? String(smtpPass).replace(/\s+/g, '')
+    : cachedConfig.smtpPass;
+
   const updated = {
-    email: (email || cachedConfig.email || DEFAULT_ALERT_EMAIL).trim(),
-    whatsappNumber: normalizePhone(whatsappNumber || cachedConfig.whatsappNumber || DEFAULT_ALERT_PHONE),
-    smtpUser: (smtpUser || email || cachedConfig.smtpUser || DEFAULT_ALERT_EMAIL).trim(),
-    smtpPass: (smtpPass && smtpPass.trim() !== '') ? smtpPass.replace(/\s+/g, '') : cachedConfig.smtpPass,
+    email: nextEmail,
+    whatsappNumber: nextPhone,
+    smtpUser: nextSmtpUser,
+    smtpPass: nextSmtpPass,
     enabled: enabled !== undefined ? Boolean(enabled) : cachedConfig.enabled,
     updatedAt: new Date().toISOString()
   };
@@ -72,6 +140,7 @@ async function saveAlertConfig({ email, whatsappNumber, smtpUser, smtpPass, enab
     smtpPass: updated.smtpPass,
     enabled: updated.enabled
   };
+  firestoreLoaded = true;
 
   await db.collection('ai_settings').doc('alerts').set(updated, { merge: true });
   return getAlertConfigSafe();
@@ -93,9 +162,9 @@ async function getRecentAlerts(limit = 20) {
   }
 }
 
-async function sendEmailAlert({ category, title, message, details, timestampStr }) {
-  if (!cachedConfig.email) {
-    return { sent: false, reason: 'No alert email configured' };
+async function deliverEmail({ to, subject, text, html }) {
+  if (!to) {
+    return { sent: false, reason: 'No alert/recovery email configured (set in Settings -> Alerts or Meta Business Profile)' };
   }
 
   // Option A: Resend API if RESEND_API_KEY is set
@@ -104,10 +173,10 @@ async function sendEmailAlert({ category, title, message, details, timestampStr 
       await axios.post(
         'https://api.resend.com/emails',
         {
-          from: process.env.RESEND_FROM || 'Street Talks Alerts <onboarding@resend.dev>',
-          to: [cachedConfig.email],
-          subject: `🚨 [URGENT - Street Talks] ${category}: ${title}`,
-          html: buildAlertEmailHtml({ category, title, message, details, timestampStr })
+          from: process.env.RESEND_FROM || 'CRM Alerts <onboarding@resend.dev>',
+          to: [to],
+          subject,
+          html
         },
         {
           headers: {
@@ -124,7 +193,7 @@ async function sendEmailAlert({ category, title, message, details, timestampStr 
   }
 
   // Option B: Gmail SMTP via Nodemailer
-  const smtpUser = cachedConfig.smtpUser || cachedConfig.email;
+  const smtpUser = cachedConfig.smtpUser || to;
   const smtpPass = cachedConfig.smtpPass;
 
   if (!smtpPass) {
@@ -144,11 +213,11 @@ async function sendEmailAlert({ category, title, message, details, timestampStr 
     });
 
     await transporter.sendMail({
-      from: `"Street Talks System Alerts" <${smtpUser}>`,
-      to: cachedConfig.email,
-      subject: `🚨 [URGENT - Street Talks] ${category}: ${title}`,
-      text: `VERY IMPORTANT SYSTEM ALERT — STREET TALKS\n\nCategory: ${category}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
-      html: buildAlertEmailHtml({ category, title, message, details, timestampStr })
+      from: `"CRM System Alerts" <${smtpUser}>`,
+      to,
+      subject,
+      text,
+      html
     });
 
     return { sent: true, via: 'Gmail SMTP' };
@@ -158,44 +227,17 @@ async function sendEmailAlert({ category, title, message, details, timestampStr 
   }
 }
 
-function buildAlertEmailHtml({ category, title, message, details, timestampStr }) {
-  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #fecaca; border-radius: 10px; overflow: hidden;">
-      <div style="background: #dc2626; color: #ffffff; padding: 16px 20px;">
-        <h2 style="margin: 0; font-size: 18px;">🚨 VERY IMPORTANT SYSTEM ALERT</h2>
-        <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">Street Talks WhatsApp Automation & CRM</div>
-      </div>
-      <div style="padding: 20px; background: #ffffff; color: #111827;">
-        <p style="margin: 0 0 12px 0; font-size: 14px;"><strong>Category:</strong> <span style="background: #fee2e2; color: #b91c1c; padding: 2px 8px; border-radius: 999px; font-weight: 700;">${esc(category)}</span></p>
-        <p style="margin: 0 0 12px 0; font-size: 15px;"><strong>Issue:</strong> ${esc(title)}</p>
-        <p style="margin: 0 0 12px 0; font-size: 13px; color: #6b7280;"><strong>Time (IST):</strong> ${esc(timestampStr)}</p>
-        <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px 14px; border-radius: 6px; font-size: 13.5px; color: #991b1b; white-space: pre-wrap;">${esc(message)}</div>
-        ${details ? `<div style="margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #334155; white-space: pre-wrap;">${esc(details)}</div>` : ''}
-      </div>
-      <div style="background: #f9fafb; padding: 12px 20px; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb;">
-        Sent automatically by Street Talks Health & Error Monitor.
-      </div>
-    </div>
-  `;
-}
-
-async function sendWhatsAppAlert({ category, title, message, timestampStr }) {
+async function deliverWhatsAppText(targetPhone, bodyText) {
   const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
   const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
-  const targetPhone = normalizePhone(cachedConfig.whatsappNumber);
+  const cleanPhone = normalizePhone(targetPhone);
 
+  if (!cleanPhone) {
+    return { sent: false, reason: 'No owner WhatsApp number configured in Settings -> Alerts' };
+  }
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
     return { sent: false, reason: 'WhatsApp API credentials missing' };
   }
-
-  const urgentBody =
-    `🚨 VERY IMPORTANT ALERT — STREET TALKS 🚨\n\n` +
-    `Type: ${category}\n` +
-    `Issue: ${title}\n` +
-    `Error: ${String(message || '').slice(0, 400)}\n` +
-    `Time: ${timestampStr}\n\n` +
-    `Please check your Street Talks server / Meta / AI dashboard immediately.`;
 
   try {
     const res = await axios.post(
@@ -203,9 +245,9 @@ async function sendWhatsAppAlert({ category, title, message, timestampStr }) {
       {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to: targetPhone,
+        to: cleanPhone,
         type: 'text',
-        text: { body: urgentBody }
+        text: { body: bodyText }
       },
       {
         headers: {
@@ -219,15 +261,39 @@ async function sendWhatsAppAlert({ category, title, message, timestampStr }) {
   } catch (err) {
     const apiErr = err.response?.data?.error;
     const reason = apiErr ? `${apiErr.message} (code ${apiErr.code})` : err.message;
-    console.error('[Alerts] WhatsApp alert send error:', reason);
+    console.error('[Alerts] WhatsApp send error:', reason);
     return { sent: false, reason };
   }
 }
 
+function buildAlertEmailHtml({ category, title, message, details, timestampStr }) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #fecaca; border-radius: 10px; overflow: hidden;">
+      <div style="background: #dc2626; color: #ffffff; padding: 16px 20px;">
+        <h2 style="margin: 0; font-size: 18px;">🚨 VERY IMPORTANT SYSTEM ALERT</h2>
+        <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">WhatsApp Automation &amp; CRM Monitor</div>
+      </div>
+      <div style="padding: 20px; background: #ffffff; color: #111827;">
+        <p style="margin: 0 0 12px 0; font-size: 14px;"><strong>Category:</strong> <span style="background: #fee2e2; color: #b91c1c; padding: 2px 8px; border-radius: 999px; font-weight: 700;">${esc(category)}</span></p>
+        <p style="margin: 0 0 12px 0; font-size: 15px;"><strong>Issue:</strong> ${esc(title)}</p>
+        <p style="margin: 0 0 12px 0; font-size: 13px; color: #6b7280;"><strong>Time (IST):</strong> ${esc(timestampStr)}</p>
+        <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px 14px; border-radius: 6px; font-size: 13.5px; color: #991b1b; white-space: pre-wrap;">${esc(message)}</div>
+        ${details ? `<div style="margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #334155; white-space: pre-wrap;">${esc(details)}</div>` : ''}
+      </div>
+      <div style="background: #f9fafb; padding: 12px 20px; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb;">
+        Sent automatically by your WhatsApp CRM Health &amp; Error Monitor.
+      </div>
+    </div>
+  `;
+}
+
 /**
- * Send a critical system alert to BOTH Email (sreenathc866@gmail.com) and WhatsApp (919497694866).
+ * Send a critical system alert to the dynamically configured owner Email and WhatsApp.
  */
 async function sendSystemAlert({ category = 'SERVER', title = 'System Error', message = 'Unknown error', details = '', force = false }) {
+  await ensureConfigLoaded();
+
   if (!cachedConfig.enabled && !force) {
     return { skipped: true, reason: 'Alerts disabled' };
   }
@@ -251,13 +317,25 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
     timeStyle: 'medium'
   });
 
+  const urgentBody =
+    `🚨 VERY IMPORTANT SYSTEM ALERT 🚨\n\n` +
+    `Type: ${category}\n` +
+    `Issue: ${title}\n` +
+    `Error: ${String(message || '').slice(0, 400)}\n` +
+    `Time: ${timestampStr}\n\n` +
+    `Please check your Server / Meta / AI dashboard immediately.`;
+
   try {
     const [emailResult, whatsappResult] = await Promise.all([
-      sendEmailAlert({ category, title, message, details, timestampStr }),
-      sendWhatsAppAlert({ category, title, message, timestampStr })
+      deliverEmail({
+        to: cachedConfig.email,
+        subject: `🚨 [URGENT ALERT] ${category}: ${title}`,
+        text: `VERY IMPORTANT SYSTEM ALERT\n\nCategory: ${category}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
+        html: buildAlertEmailHtml({ category, title, message, details, timestampStr })
+      }),
+      deliverWhatsAppText(cachedConfig.whatsappNumber, urgentBody)
     ]);
 
-    // Log alert to Firestore (non-blocking)
     db.collection('system_alerts').add({
       category,
       title,
@@ -280,10 +358,64 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
   }
 }
 
+/**
+ * Send a 6-digit Forgot-PIN Reset OTP to the active client's Email and WhatsApp.
+ */
+async function sendPinResetOtp(otpCode) {
+  await ensureConfigLoaded();
+
+  const timestampStr = new Date().toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short'
+  });
+
+  const emailHtml = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #d1fae5; border-radius: 12px; overflow: hidden;">
+      <div style="background: #00a884; color: #ffffff; padding: 18px 20px;">
+        <h2 style="margin: 0; font-size: 18px;">🔐 Admin PIN Reset OTP</h2>
+        <div style="font-size: 13px; opacity: 0.92; margin-top: 4px;">WhatsApp CRM Security Verification</div>
+      </div>
+      <div style="padding: 24px 20px; background: #ffffff; color: #111827; text-align: center;">
+        <p style="margin: 0 0 14px 0; font-size: 14px; color: #374151;">Use this one-time verification code to reset your 6-digit dashboard passcode:</p>
+        <div style="display: inline-block; font-size: 32px; font-weight: 800; letter-spacing: 8px; padding: 14px 26px; border-radius: 10px; background: #f0fdf4; border: 2px dashed #00a884; color: #065f46; margin: 6px 0 16px 0;">${otpCode}</div>
+        <p style="margin: 0; font-size: 12.5px; color: #6b7280;">Valid for <strong>10 minutes</strong> (${timestampStr}). If you did not request a PIN reset, you can safely ignore this message.</p>
+      </div>
+    </div>
+  `;
+
+  const waBody =
+    `🔐 *Admin PIN Reset OTP*\n\n` +
+    `Your 6-digit verification code is: *${otpCode}*\n\n` +
+    `Valid for 10 minutes. Do not share this code with anyone.`;
+
+  const [emailResult, whatsappResult] = await Promise.all([
+    deliverEmail({
+      to: cachedConfig.email,
+      subject: `🔐 Your Admin PIN Reset OTP: ${otpCode}`,
+      text: `Your 6-digit Admin PIN Reset OTP is: ${otpCode}\nValid for 10 minutes.`,
+      html: emailHtml
+    }),
+    deliverWhatsAppText(cachedConfig.whatsappNumber, waBody)
+  ]);
+
+  return {
+    sent: Boolean(emailResult.sent || whatsappResult.sent),
+    email: emailResult,
+    whatsapp: whatsappResult,
+    maskedEmail: maskEmail(cachedConfig.email),
+    maskedPhone: maskPhone(cachedConfig.whatsappNumber)
+  };
+}
+
 module.exports = {
   sendSystemAlert,
+  sendPinResetOtp,
   getAlertConfigSafe,
+  getAlertConfigSafeAsync,
   saveAlertConfig,
   getRecentAlerts,
-  normalizePhone
+  normalizePhone,
+  maskEmail,
+  maskPhone
 };

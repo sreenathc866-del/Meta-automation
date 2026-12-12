@@ -12,25 +12,82 @@ const { processIncomingWhatsApp } = require('./src/services/whatsapp-handler');
 const { db, bucket } = require('./src/services/firebase');
 const axios = require('axios');
 const crypto = require('crypto');
+const alertNotifier = require('./src/services/alert-notifier');
 
 // ============================================
-// One-Way Cryptographic PIN Authentication
+// One-Way Cryptographic PIN Authentication (with Firebase Persistence & OTP Reset)
 // ============================================
 // Default Salt and Hash for initial setup (PIN: 392004)
 const DEFAULT_SALT = '721e77d957cae48bb0c3186d8e3cd5b4';
 const DEFAULT_HASH = '334c8471a012972fe8753e3ee1ec38db64fedfb2309587c88807c632731735a8';
 const JWT_SECRET = process.env.JWT_SECRET || 'street_talks_jwt_super_secret_key_884920';
 
+let dynamicPinSalt = null;
+let dynamicPinHash = null;
+let pinLoadedFromDb = false;
+
+async function ensurePinLoaded() {
+  if (pinLoadedFromDb) return;
+  try {
+    const doc = await db.collection('ai_settings').doc('security').get();
+    if (doc.exists) {
+      const data = doc.data();
+      if (data.pinSalt && data.pinHash) {
+        dynamicPinSalt = String(data.pinSalt);
+        dynamicPinHash = String(data.pinHash).toLowerCase().trim();
+        console.log('[Security] Loaded custom Admin PIN hash from Firestore.');
+      }
+    }
+    pinLoadedFromDb = true;
+  } catch (err) {
+    console.warn('[Security] Firestore PIN load skipped:', err.message);
+  }
+}
+ensurePinLoaded().catch(() => {});
+
 function getPinSalt() {
-  return process.env.ADMIN_PIN_SALT || DEFAULT_SALT;
+  return dynamicPinSalt || process.env.ADMIN_PIN_SALT || DEFAULT_SALT;
 }
 
 function getExpectedHash() {
-  return (process.env.ADMIN_PIN_HASH || DEFAULT_HASH).toLowerCase().trim();
+  return (dynamicPinHash || process.env.ADMIN_PIN_HASH || DEFAULT_HASH).toLowerCase().trim();
 }
 
 function hashPin(pin, salt) {
   return crypto.createHmac('sha256', salt).update(String(pin)).digest('hex');
+}
+
+function verifyPinValue(pin) {
+  const inputHash = hashPin(String(pin || '').trim(), getPinSalt());
+  const expectedHash = getExpectedHash();
+  const inputBuf = Buffer.from(inputHash);
+  const expectedBuf = Buffer.from(expectedHash);
+  return inputBuf.length === expectedBuf.length && crypto.timingSafeEqual(inputBuf, expectedBuf);
+}
+
+async function saveNewAdminPin(newPin) {
+  const cleanPin = String(newPin || '').trim();
+  if (!/^\d{6}$/.test(cleanPin)) {
+    throw new Error('New PIN must be exactly 6 digits.');
+  }
+  const newSalt = crypto.randomBytes(16).toString('hex');
+  const newHash = hashPin(cleanPin, newSalt);
+  await db.collection('ai_settings').doc('security').set({
+    pinSalt: newSalt,
+    pinHash: newHash,
+    updatedAt: new Date().toISOString()
+  }, { merge: true });
+  dynamicPinSalt = newSalt;
+  dynamicPinHash = newHash;
+  pinLoadedFromDb = true;
+}
+
+// Active Forgot-PIN OTP State (10-minute TTL, max 5 tries, 45s resend cooldown)
+let activePinResetOtp = null; // { otpHash, expiresAt, attempts, requestedAt }
+const otpRequestCooldowns = new Map();
+
+function hashOtp(otp) {
+  return crypto.createHash('sha256').update(`${String(otp).trim()}:${JWT_SECRET}`).digest('hex');
 }
 
 // In-Memory Brute-Force Rate Limiter (Lockout after 5 wrong attempts for 15 minutes)
@@ -453,7 +510,8 @@ app.post('/api/meta/webhook', handleMetaWebhook);
 // Admin PIN Authentication Endpoints
 // ============================================
 // Endpoint 1: Verify 6-digit PIN and generate session token
-app.post('/api/admin/auth/verify-pin', (req, res) => {
+app.post('/api/admin/auth/verify-pin', async (req, res) => {
+  await ensurePinLoaded();
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
   const rateLimit = checkRateLimit(ip);
   if (!rateLimit.allowed) {
@@ -463,22 +521,11 @@ app.post('/api/admin/auth/verify-pin', (req, res) => {
   }
 
   const { pin } = req.body;
-  if (!pin || typeof pin !== 'string' || pin.trim().length !== 6) {
+  if (!pin || typeof pin !== 'string' || !/^\d{6}$/.test(pin.trim())) {
     return res.status(400).json({ error: 'Please enter a valid 6-digit PIN.' });
   }
 
-  const salt = getPinSalt();
-  const inputHash = hashPin(pin.trim(), salt);
-  const expectedHash = getExpectedHash();
-
-  // Constant-time buffer comparison to prevent timing attacks
-  const inputBuf = Buffer.from(inputHash);
-  const expectedBuf = Buffer.from(expectedHash);
-
-  let isMatch = false;
-  if (inputBuf.length === expectedBuf.length && crypto.timingSafeEqual(inputBuf, expectedBuf)) {
-    isMatch = true;
-  }
+  const isMatch = verifyPinValue(pin.trim());
 
   if (isMatch) {
     clearFailedAttempts(ip);
@@ -508,8 +555,153 @@ app.get('/api/admin/auth/validate-session', (req, res) => {
   return res.status(401).json({ valid: false });
 });
 
+// Endpoint 3: Masked Recovery Destination Info (Public, no full contacts exposed)
+app.get('/api/admin/auth/forgot-pin/info', async (req, res) => {
+  try {
+    const cfg = await alertNotifier.getAlertConfigSafeAsync();
+    res.json({
+      success: true,
+      hasEmail: Boolean(cfg.email && cfg.hasSmtpPass),
+      hasPhone: Boolean(cfg.whatsappNumber),
+      maskedEmail: cfg.maskedEmail || '',
+      maskedPhone: cfg.maskedPhone || ''
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Endpoint 4: Request 6-digit Forgot-PIN Reset OTP (Sent dynamically to owner Email & WhatsApp)
+app.post('/api/admin/auth/forgot-pin/request', async (req, res) => {
+  try {
+    const ip = req.ip || req.connection.remoteAddress || 'unknown';
+    const lastReq = otpRequestCooldowns.get(ip) || 0;
+    const waitMs = 45 * 1000 - (Date.now() - lastReq);
+    if (waitMs > 0) {
+      return res.status(429).json({
+        error: `Please wait ${Math.ceil(waitMs / 1000)} seconds before requesting another OTP.`
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const delivery = await alertNotifier.sendPinResetOtp(otp);
+
+    if (!delivery.sent) {
+      return res.status(400).json({
+        error: `Could not send OTP. Email: ${delivery.email?.reason || 'failed'}. WhatsApp: ${delivery.whatsapp?.reason || 'failed'}.`
+      });
+    }
+
+    const record = {
+      otpHash: hashOtp(otp),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+      requestedAt: Date.now()
+    };
+    activePinResetOtp = record;
+    otpRequestCooldowns.set(ip, Date.now());
+    db.collection('ai_settings').doc('pin_reset_otp').set(record).catch(() => {});
+
+    res.json({
+      success: true,
+      maskedEmail: delivery.maskedEmail,
+      maskedPhone: delivery.maskedPhone,
+      emailSent: Boolean(delivery.email?.sent),
+      whatsappSent: Boolean(delivery.whatsapp?.sent),
+      expiresInMinutes: 10
+    });
+  } catch (err) {
+    console.error('[Forgot PIN Request Error]:', err);
+    res.status(500).json({ error: err.message || 'Failed to send reset OTP.' });
+  }
+});
+
+// Endpoint 5: Verify OTP and set a brand-new 6-digit Admin PIN
+app.post('/api/admin/auth/forgot-pin/verify', async (req, res) => {
+  try {
+    const { otp, newPin } = req.body || {};
+    const cleanOtp = String(otp || '').trim();
+    const cleanNewPin = String(newPin || '').trim();
+
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ error: 'Please enter the 6-digit OTP.' });
+    }
+    if (!/^\d{6}$/.test(cleanNewPin)) {
+      return res.status(400).json({ error: 'New PIN must be exactly 6 digits.' });
+    }
+
+    // Load OTP from Firestore if server restarted after request
+    if (!activePinResetOtp) {
+      try {
+        const doc = await db.collection('ai_settings').doc('pin_reset_otp').get();
+        if (doc.exists) activePinResetOtp = doc.data();
+      } catch (e) {}
+    }
+
+    if (!activePinResetOtp || !activePinResetOtp.otpHash) {
+      return res.status(400).json({ error: 'No active OTP found. Please request a new OTP.' });
+    }
+    if (Date.now() > Number(activePinResetOtp.expiresAt || 0)) {
+      activePinResetOtp = null;
+      return res.status(400).json({ error: 'OTP has expired. Please request a new OTP.' });
+    }
+    if (Number(activePinResetOtp.attempts || 0) >= 5) {
+      activePinResetOtp = null;
+      return res.status(429).json({ error: 'Too many wrong OTP tries. Please request a new OTP.' });
+    }
+
+    const inputHashBuf = Buffer.from(hashOtp(cleanOtp));
+    const expectedHashBuf = Buffer.from(String(activePinResetOtp.otpHash));
+    const otpValid = inputHashBuf.length === expectedHashBuf.length && crypto.timingSafeEqual(inputHashBuf, expectedHashBuf);
+
+    if (!otpValid) {
+      activePinResetOtp.attempts = Number(activePinResetOtp.attempts || 0) + 1;
+      const left = Math.max(0, 5 - activePinResetOtp.attempts);
+      return res.status(401).json({ error: `Invalid OTP. ${left} attempts remaining.` });
+    }
+
+    // OTP verified! Save new salted PIN to Firebase and unlock immediately
+    await saveNewAdminPin(cleanNewPin);
+    activePinResetOtp = null;
+    failedAttempts.clear();
+    db.collection('ai_settings').doc('pin_reset_otp').delete().catch(() => {});
+
+    const token = createSessionToken();
+    res.json({ success: true, token, message: 'Admin PIN reset successfully!' });
+  } catch (err) {
+    console.error('[Forgot PIN Verify Error]:', err);
+    res.status(500).json({ error: err.message || 'Failed to reset PIN.' });
+  }
+});
+
 // Mount secure authentication middleware to all /api/admin/* routes
 app.use('/api/admin', requireAdminAuth);
+
+// Change 6-Digit PIN (Authenticated — inside Settings -> Security)
+app.post('/api/admin/security/change-pin', async (req, res) => {
+  try {
+    await ensurePinLoaded();
+    const { currentPin, newPin } = req.body || {};
+    const cleanCurrent = String(currentPin || '').trim();
+    const cleanNew = String(newPin || '').trim();
+
+    if (!/^\d{6}$/.test(cleanCurrent)) {
+      return res.status(400).json({ error: 'Please enter your current 6-digit PIN.' });
+    }
+    if (!/^\d{6}$/.test(cleanNew)) {
+      return res.status(400).json({ error: 'New PIN must be exactly 6 digits.' });
+    }
+    if (!verifyPinValue(cleanCurrent)) {
+      return res.status(401).json({ error: 'Current PIN is incorrect.' });
+    }
+
+    await saveNewAdminPin(cleanNew);
+    res.json({ success: true, message: '6-digit PIN updated and saved permanently!' });
+  } catch (err) {
+    console.error('[Change PIN Error]:', err);
+    res.status(500).json({ error: err.message || 'Failed to update PIN.' });
+  }
+});
 
 // ============================================
 // Admin Dashboard API (Protected by PIN Session)
@@ -1063,7 +1255,6 @@ app.delete('/api/admin/ai-profiles/:id', (req, res) => {
 // ============================================
 // Meta WhatsApp Business Profile Settings API (Direct Sync to Meta)
 // ============================================
-const alertNotifier = require('./src/services/alert-notifier');
 
 app.get('/api/admin/meta-profile', async (req, res) => {
   try {
@@ -1251,7 +1442,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
 // ============================================
 app.get('/api/admin/alerts/config', async (req, res) => {
   try {
-    const config = alertNotifier.getAlertConfigSafe();
+    const config = await alertNotifier.getAlertConfigSafeAsync();
     const recent = await alertNotifier.getRecentAlerts(20);
     res.json({ success: true, config, recent });
   } catch (err) {
@@ -1270,10 +1461,11 @@ app.post('/api/admin/alerts/config', async (req, res) => {
 
 app.post('/api/admin/alerts/test', async (req, res) => {
   try {
+    const cfg = await alertNotifier.getAlertConfigSafeAsync();
     const result = await alertNotifier.sendSystemAlert({
       category: 'TEST',
-      title: 'Test System Alert from Street Talks Settings',
-      message: 'This is a test alert confirming your Email (sreenathc866@gmail.com) and WhatsApp (9497694866) monitoring notifications are active.',
+      title: 'Test System Alert from Settings',
+      message: `This is a test alert confirming your Email (${cfg.email || 'not set'}) and WhatsApp (${cfg.whatsappNumber || 'not set'}) monitoring notifications are active.`,
       force: true
     });
     const recent = await alertNotifier.getRecentAlerts(20);

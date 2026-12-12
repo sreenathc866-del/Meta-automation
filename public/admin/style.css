@@ -709,6 +709,32 @@ body.dark-mode .chat-window::-webkit-scrollbar-thumb {
         z-index: 1000;
     }
 
+    /* Native iPhone WhatsApp Keyboard Viewport Lock: keeps header + messages visible right above keyboard */
+    body.ios-keyboard-open .detail-panel {
+        top: var(--vv-top, 0px) !important;
+        height: var(--vv-height, 100dvh) !important;
+        bottom: auto !important;
+    }
+
+    body.ios-keyboard-open .detail-header {
+        padding-top: 8px !important;
+        padding-bottom: 8px !important;
+        flex-shrink: 0 !important;
+    }
+
+    body.ios-keyboard-open .action-footer {
+        padding-bottom: 6px !important;
+        flex-shrink: 0 !important;
+    }
+
+    body.ios-keyboard-open .action-top-bar {
+        display: none !important;
+    }
+
+    body.ios-keyboard-open #ios-status-bar-shield {
+        display: none !important;
+    }
+
     /* Make contact info panel appear as a full/slide-in drawer on mobile above chat */
     .contact-info-panel {
         position: fixed !important;
@@ -1441,4 +1467,44 @@ body.dark-mode .lead-card:hover {
 
 body.dark-mode .lead-card.active {
     background-color: #2a3942 !important;
+}
+
+/* Authentic iPhone WhatsApp Floating Frosted-Glass Sticky Date Pills */
+.wa-day-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+}
+
+.wa-date-divider {
+    position: sticky;
+    top: 4px;
+    z-index: 3;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin: 4px 0 2px 0;
+    width: 100%;
+    pointer-events: none;
+}
+
+.wa-date-pill {
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #3b4a54;
+    font-size: 0.73rem;
+    font-weight: 600;
+    padding: 4px 13px;
+    border-radius: 999px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.13);
+    letter-spacing: 0.01em;
+    line-height: 1.25;
+}
+
+body.dark-mode .wa-date-pill {
+    background: rgba(28, 39, 46, 0.88);
+    color: #d1d7db;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }

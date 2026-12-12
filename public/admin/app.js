@@ -51,6 +51,7 @@ function showPinOverlay() {
     updatePinDots();
     const overlay = document.getElementById('pin-lock-overlay');
     if (overlay) overlay.style.display = 'flex';
+    closeForgotPinView();
 }
 
 function hidePinOverlay() {
@@ -235,10 +236,14 @@ if (document.readyState === 'loading') {
     initKeypadListeners();
 }
 
-// Support physical keyboard digit input for desktop users
+// Support physical keyboard digit input for desktop users (only when keypad is active)
 document.addEventListener('keydown', (e) => {
     const overlay = document.getElementById('pin-lock-overlay');
     if (!overlay || overlay.style.display === 'none') return;
+    const forgotView = document.getElementById('forgot-pin-view');
+    if (forgotView && forgotView.style.display !== 'none') return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
     if (e.key >= '0' && e.key <= '9') {
         handlePinInput(e.key);
@@ -248,6 +253,144 @@ document.addEventListener('keydown', (e) => {
         clearPin(false);
     }
 });
+
+// ============================================
+// Lock Screen: Forgot PIN OTP Reset Flow (Zero-Code Dynamic Recovery)
+// ============================================
+async function openForgotPinView() {
+    const keypadView = document.getElementById('pin-keypad-view');
+    const forgotView = document.getElementById('forgot-pin-view');
+    const step1 = document.getElementById('forgot-pin-step1');
+    const step2 = document.getElementById('forgot-pin-step2');
+    const statusEl = document.getElementById('forgot-pin-status');
+    const hintEl = document.getElementById('forgot-pin-hint');
+
+    if (keypadView) keypadView.style.display = 'none';
+    if (forgotView) forgotView.style.display = 'block';
+    if (step1) step1.style.display = 'block';
+    if (step2) step2.style.display = 'none';
+    if (statusEl) statusEl.innerText = '';
+    ['forgot-otp-input', 'forgot-new-pin-input', 'forgot-confirm-pin-input'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+
+    if (hintEl) hintEl.innerText = 'Checking configured recovery channels...';
+    try {
+        const res = await originalFetch('/api/admin/auth/forgot-pin/info');
+        const data = await res.json();
+        if (data.success && hintEl) {
+            const parts = [];
+            if (data.maskedEmail) parts.push(`Email (${data.maskedEmail})`);
+            if (data.maskedPhone) parts.push(`WhatsApp (${data.maskedPhone})`);
+            hintEl.innerText = parts.length > 0
+                ? `We will send a 6-digit OTP to your ${parts.join(' and ')}.`
+                : 'No recovery Email or WhatsApp configured yet. Configure them in Settings -> Alerts or Render env vars.';
+        }
+    } catch (e) {
+        if (hintEl) hintEl.innerText = 'We will send a 6-digit OTP to your configured owner Email & WhatsApp.';
+    }
+}
+
+function closeForgotPinView() {
+    const keypadView = document.getElementById('pin-keypad-view');
+    const forgotView = document.getElementById('forgot-pin-view');
+    if (keypadView) keypadView.style.display = 'flex';
+    if (forgotView) forgotView.style.display = 'none';
+}
+
+async function requestForgotPinOtp() {
+    const btn = document.getElementById('forgot-send-otp-btn');
+    const statusEl = document.getElementById('forgot-pin-status');
+    const step1 = document.getElementById('forgot-pin-step1');
+    const step2 = document.getElementById('forgot-pin-step2');
+
+    if (btn) { btn.disabled = true; btn.innerText = 'Sending OTP...'; }
+    if (statusEl) { statusEl.style.color = '#94a3b8'; statusEl.innerText = 'Sending 6-digit OTP...'; }
+
+    try {
+        const res = await originalFetch('/api/admin/auth/forgot-pin/request', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Failed to send reset OTP.');
+        }
+
+        const sentVia = [];
+        if (data.emailSent && data.maskedEmail) sentVia.push(`Email (${data.maskedEmail})`);
+        if (data.whatsappSent && data.maskedPhone) sentVia.push(`WhatsApp (${data.maskedPhone})`);
+        if (statusEl) {
+            statusEl.style.color = '#34d399';
+            statusEl.innerText = `✅ OTP sent to ${sentVia.join(' & ') || 'your recovery contact'}! Valid for 10 mins.`;
+        }
+        if (step1) step1.style.display = 'none';
+        if (step2) step2.style.display = 'flex';
+        const otpInput = document.getElementById('forgot-otp-input');
+        if (otpInput) otpInput.focus();
+    } catch (err) {
+        if (statusEl) {
+            statusEl.style.color = '#f87171';
+            statusEl.innerText = err.message || 'Could not send OTP.';
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '📩 Send 6-Digit Reset OTP'; }
+    }
+}
+
+async function submitForgotPinReset() {
+    const otp = (document.getElementById('forgot-otp-input')?.value || '').trim();
+    const newPin = (document.getElementById('forgot-new-pin-input')?.value || '').trim();
+    const confirmPin = (document.getElementById('forgot-confirm-pin-input')?.value || '').trim();
+    const statusEl = document.getElementById('forgot-pin-status');
+    const btn = document.getElementById('forgot-verify-btn');
+
+    if (!/^\d{6}$/.test(otp)) {
+        if (statusEl) { statusEl.style.color = '#f87171'; statusEl.innerText = 'Please enter the 6-digit OTP code.'; }
+        return;
+    }
+    if (!/^\d{6}$/.test(newPin)) {
+        if (statusEl) { statusEl.style.color = '#f87171'; statusEl.innerText = 'New PIN must be exactly 6 digits.'; }
+        return;
+    }
+    if (newPin !== confirmPin) {
+        if (statusEl) { statusEl.style.color = '#f87171'; statusEl.innerText = 'New PIN and Confirm PIN do not match.'; }
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerText = 'Verifying...'; }
+    if (statusEl) { statusEl.style.color = '#94a3b8'; statusEl.innerText = 'Verifying OTP & saving new PIN...'; }
+
+    try {
+        const res = await originalFetch('/api/admin/auth/forgot-pin/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ otp, newPin })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.token) {
+            throw new Error(data.error || 'OTP verification failed.');
+        }
+
+        adminToken = data.token;
+        safeSessionSet('street_talks_admin_token', adminToken);
+        safeLocalRemove('street_talks_admin_token');
+
+        if (statusEl) { statusEl.style.color = '#34d399'; statusEl.innerText = '✅ PIN reset! Unlocking dashboard...'; }
+        setTimeout(() => {
+            closeForgotPinView();
+            hidePinOverlay();
+            fetchLeads();
+            fetchConnectedAccounts().catch(() => {});
+            fetchAdCampaigns().catch(() => {});
+        }, 450);
+    } catch (err) {
+        if (statusEl) { statusEl.style.color = '#f87171'; statusEl.innerText = err.message || 'Reset failed.'; }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '🔓 Reset PIN & Unlock'; }
+    }
+}
 
 // Check existing session token on startup
 async function checkAuthOnStartup() {
@@ -408,6 +551,73 @@ async function refreshActiveConversation() {
     }
 }
 
+// Authentic WhatsApp Date & Time Formatting Helpers
+function getCalendarDayDiff(dateObj) {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetStart = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    return Math.round((todayStart - targetStart) / 86400000);
+}
+
+function getLocalDateKey(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function formatWhatsAppTime(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+function formatWhatsAppListDate(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return '';
+    const diff = getCalendarDayDiff(d);
+    if (diff === 0) return formatWhatsAppTime(d);
+    if (diff === 1) return 'Yesterday';
+    if (diff >= 2 && diff <= 6) {
+        return d.toLocaleDateString([], { weekday: 'long' });
+    }
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+}
+
+function formatWhatsAppChatDatePill(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return '';
+    const diff = getCalendarDayDiff(d);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    const now = new Date();
+    if (d.getFullYear() === now.getFullYear()) {
+        // Exact iPhone WhatsApp style: "Fri, 4 Dec"
+        const wk = d.toLocaleDateString('en-GB', { weekday: 'short' });
+        const dm = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        return `${wk}, ${dm}`;
+    }
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function appendTodayDividerIfNeeded(chatWindow) {
+    if (!chatWindow) return chatWindow;
+    const todayKey = getLocalDateKey(Date.now());
+    const groups = chatWindow.querySelectorAll('.wa-day-group');
+    const lastGroup = groups.length ? groups[groups.length - 1] : null;
+    if (lastGroup && lastGroup.getAttribute('data-date-key') === todayKey) {
+        return lastGroup;
+    }
+    const group = document.createElement('div');
+    group.className = 'wa-day-group';
+    group.setAttribute('data-date-key', todayKey);
+    group.innerHTML = `<div class="wa-date-divider"><span class="wa-date-pill">Today</span></div>`;
+    chatWindow.appendChild(group);
+    return group;
+}
+
 function renderLeads() {
     const listEl = document.getElementById('leads-list');
     listEl.innerHTML = '';
@@ -477,7 +687,7 @@ function renderLeads() {
         card.className = `lead-card ${isActive ? 'active' : ''} ${unreadCount > 0 ? 'unread-lead' : ''}`;
         card.onclick = () => loadLeadDetail(lead);
         
-        const timeStr = new Date(lead.updated_at || Date.now()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        const timeStr = formatWhatsAppListDate(lead.updated_at || lead.created_at || Date.now());
         
         // Unread badge circle (WhatsApp green)
         const unreadBadgeHtml = unreadCount > 0
@@ -488,7 +698,7 @@ function renderLeads() {
         const previewTick = lead.last_message && lead.last_message_sender !== 'customer'
             ? `<span style="color: #53bdeb; font-size: 0.78rem; margin-right: 3px;">✓✓</span>`
             : '';
-        const msgText = lead.last_message || lead.phone_number || '';
+        const msgText = lead.last_message || '';
         
         // Check call status ('CALLED', 'NOT_TAKEN', 'NOT_CALLED')
         const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
@@ -505,20 +715,17 @@ function renderLeads() {
                     <span class="lead-name" style="font-weight: ${unreadCount > 0 ? '700' : '600'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                         ${lead.customer_name || lead.phone_number || 'Unknown User'}
                     </span>
-                    <span style="font-size: 0.72rem; color: ${unreadCount > 0 ? '#00a884' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '700' : '400'}; white-space: nowrap; flex-shrink: 0;">${timeStr}</span>
+                    <span style="font-size: 0.72rem; color: ${unreadCount > 0 ? '#00a884' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '600' : '400'}; white-space: nowrap; flex-shrink: 0;">${timeStr}</span>
                 </div>
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                    <div style="font-size: 0.82rem; color: ${unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '600' : '400'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
+                    <div style="font-size: 0.82rem; color: var(--text-secondary); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
                         ${previewTick}${msgText}
                     </div>
                     ${unreadBadgeHtml}
                 </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 1px;">
-                    <span style="font-size: 0.72rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${lead.phone_number || ''}</span>
-                    <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
-                        ${calledBadgeHtml}
-                        <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>
-                    </div>
+                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px;">
+                    ${calledBadgeHtml}
+                    <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>
                 </div>
             </div>
         `;
@@ -599,7 +806,22 @@ function renderConversationMessages(messages) {
     }
     updateToggleBtn();
     
+    let lastDateKey = '';
+    let currentDayGroup = null;
+
     messages.forEach(msg => {
+        // Group messages by calendar day so iPhone WhatsApp date pills stick smoothly at top while scrolling
+        const msgTs = msg.timestamp || Date.now();
+        const msgDateKey = getLocalDateKey(msgTs);
+        if (!currentDayGroup || (msgDateKey && msgDateKey !== lastDateKey)) {
+            lastDateKey = msgDateKey;
+            currentDayGroup = document.createElement('div');
+            currentDayGroup.className = 'wa-day-group';
+            currentDayGroup.setAttribute('data-date-key', msgDateKey);
+            currentDayGroup.innerHTML = `<div class="wa-date-divider"><span class="wa-date-pill">${formatWhatsAppChatDatePill(msgTs)}</span></div>`;
+            chatWindow.appendChild(currentDayGroup);
+        }
+
         const bubble = document.createElement('div');
         
         let bubbleClass = 'ai';
@@ -611,7 +833,7 @@ function renderConversationMessages(messages) {
         
         let timeStr = "";
         if (msg.timestamp) {
-           timeStr = new Date(msg.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+           timeStr = formatWhatsAppTime(msg.timestamp);
         }
         
         // Add tick mark for admin/ai messages
@@ -651,7 +873,7 @@ function renderConversationMessages(messages) {
         }
         
         bubble.innerHTML = contentHtml + timeHtml;
-        chatWindow.appendChild(bubble);
+        (currentDayGroup || chatWindow).appendChild(bubble);
     });
     
     chatWindow.scrollTop = chatWindow.scrollHeight;
@@ -1184,7 +1406,7 @@ async function sendAdminReply() {
     const bubble = document.createElement('div');
     bubble.className = `bubble admin`;
     
-    const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+    const timeStr = formatWhatsAppTime(Date.now());
     const tempId = 'tick-' + Date.now();
     const timeHtml = `<div style="font-size: 0.7rem; opacity: 0.6; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px;">
         <span>${timeStr}</span>
@@ -1193,7 +1415,8 @@ async function sendAdminReply() {
     const escapedText = text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
     
     bubble.innerHTML = `👨‍💻 Admin: ${escapedText}` + timeHtml;
-    chatWindow.appendChild(bubble);
+    const targetGroup = appendTodayDividerIfNeeded(chatWindow);
+    targetGroup.appendChild(bubble);
     chatWindow.scrollTop = chatWindow.scrollHeight;
     
     try {
@@ -1381,7 +1604,7 @@ async function uploadFileToWhatsApp(file, type) {
     const bubble = document.createElement('div');
     bubble.className = `bubble admin`;
     
-    const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+    const timeStr = formatWhatsAppTime(Date.now());
     const tempId = 'tick-' + Date.now();
     const timeHtml = `<div style="font-size: 0.7rem; opacity: 0.6; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px;">
         <span>${timeStr}</span>
@@ -1389,7 +1612,8 @@ async function uploadFileToWhatsApp(file, type) {
     </div>`;
     
     bubble.innerHTML = `👨‍💻 Admin: Sending [${type}]...` + timeHtml;
-    chatWindow.appendChild(bubble);
+    const targetGroup = appendTodayDividerIfNeeded(chatWindow);
+    targetGroup.appendChild(bubble);
     chatWindow.scrollTop = chatWindow.scrollHeight;
 
     try {
@@ -3686,7 +3910,7 @@ function closeSettingsModal() {
 }
 
 function switchSettingsTab(tab) {
-    ['wallpaper', 'meta', 'alerts'].forEach(t => {
+    ['wallpaper', 'meta', 'alerts', 'security'].forEach(t => {
         const btn = document.getElementById(`set-tab-${t}`);
         const pane = document.getElementById(`set-pane-${t}`);
         if (btn) btn.classList.toggle('active', t === tab);
@@ -3694,6 +3918,7 @@ function switchSettingsTab(tab) {
     });
     if (tab === 'meta') loadMetaBusinessProfile();
     if (tab === 'alerts') loadAlertSettings();
+    if (tab === 'security') loadSecuritySettings();
 }
 
 function applyMetaProfileToForm(p, phoneInfo) {
@@ -3813,8 +4038,8 @@ async function loadAlertSettings() {
         const data = await res.json();
         if (!data.success) return;
         const c = data.config || {};
-        document.getElementById('alert-email-input').value = c.email || 'sreenathc866@gmail.com';
-        document.getElementById('alert-phone-input').value = c.whatsappNumber || '919497694866';
+        document.getElementById('alert-email-input').value = c.email || '';
+        document.getElementById('alert-phone-input').value = c.whatsappNumber || '';
         document.getElementById('alert-enabled-toggle').checked = c.enabled !== false;
         const badge = document.getElementById('alert-smtp-badge');
         if (badge) {
@@ -3824,6 +4049,140 @@ async function loadAlertSettings() {
         renderRecentAlertsLog(data.recent || []);
     } catch (e) {}
 }
+
+async function loadSecuritySettings() {
+    const statusEl = document.getElementById('sec-pin-status');
+    if (statusEl) statusEl.innerText = '';
+    ['sec-current-pin', 'sec-new-pin', 'sec-confirm-pin'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    const summaryEl = document.getElementById('sec-recovery-summary');
+    if (!summaryEl) return;
+    try {
+        const res = await fetch('/api/admin/alerts/config');
+        const data = await res.json();
+        if (data.success && data.config) {
+            const c = data.config;
+            summaryEl.innerHTML =
+                `📧 Email: <strong>${c.email || 'Auto from Meta Profile (not set)'}</strong><br>` +
+                `💬 WhatsApp: <strong>${c.whatsappNumber || 'Not set yet'}</strong>`;
+        }
+    } catch (e) {}
+}
+
+async function changeAdminPin() {
+    const currentPin = (document.getElementById('sec-current-pin')?.value || '').trim();
+    const newPin = (document.getElementById('sec-new-pin')?.value || '').trim();
+    const confirmPin = (document.getElementById('sec-confirm-pin')?.value || '').trim();
+    const statusEl = document.getElementById('sec-pin-status');
+    const btn = document.getElementById('sec-save-pin-btn');
+
+    if (!/^\d{6}$/.test(currentPin)) {
+        if (statusEl) { statusEl.style.color = '#ef4444'; statusEl.innerText = 'Please enter your current 6-digit PIN.'; }
+        return;
+    }
+    if (!/^\d{6}$/.test(newPin)) {
+        if (statusEl) { statusEl.style.color = '#ef4444'; statusEl.innerText = 'New PIN must be exactly 6 digits.'; }
+        return;
+    }
+    if (newPin !== confirmPin) {
+        if (statusEl) { statusEl.style.color = '#ef4444'; statusEl.innerText = 'New PIN and Confirm PIN do not match.'; }
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerText = 'Updating PIN...'; }
+    if (statusEl) { statusEl.style.color = 'var(--text-secondary)'; statusEl.innerText = 'Saving new PIN securely...'; }
+
+    try {
+        const res = await fetch('/api/admin/security/change-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ currentPin, newPin })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update PIN.');
+        ['sec-current-pin', 'sec-new-pin', 'sec-confirm-pin'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        if (statusEl) { statusEl.style.color = '#00a884'; statusEl.innerText = '✅ 6-digit PIN updated and saved permanently!'; }
+    } catch (err) {
+        if (statusEl) { statusEl.style.color = '#ef4444'; statusEl.innerText = err.message || 'PIN update failed.'; }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '🔐 Update 6-Digit PIN'; }
+    }
+}
+
+// ============================================
+// Native iPhone / Mobile Keyboard Viewport Fix (Like Native WhatsApp)
+// Keeps contact header + latest chat messages visible cleanly above the iOS keyboard
+// ============================================
+(function initIosKeyboardViewportFix() {
+    let baselineHeight = window.innerHeight;
+
+    function syncMobileKeyboardViewport() {
+        if (window.innerWidth > 768) {
+            document.body.classList.remove('ios-keyboard-open');
+            return;
+        }
+        const vv = window.visualViewport;
+        if (!vv) return;
+
+        if (vv.height > baselineHeight) baselineHeight = vv.height;
+        const heightDiff = Math.max(window.innerHeight, baselineHeight) - vv.height;
+        const isChatOpen = document.body.classList.contains('in-chat-view');
+        const activeTag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+        const isInputFocused = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+        const kbOpen = isChatOpen && (heightDiff > 110 || (isInputFocused && heightDiff > 60));
+
+        document.documentElement.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
+        document.documentElement.style.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
+        document.body.classList.toggle('ios-keyboard-open', kbOpen);
+
+        if (kbOpen) {
+            window.scrollTo(0, 0);
+            const chatWin = document.getElementById('chat-window');
+            if (chatWin) {
+                requestAnimationFrame(() => {
+                    chatWin.scrollTop = chatWin.scrollHeight;
+                });
+            }
+        }
+    }
+
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncMobileKeyboardViewport);
+        window.visualViewport.addEventListener('scroll', syncMobileKeyboardViewport);
+    }
+    window.addEventListener('orientationchange', () => {
+        setTimeout(() => {
+            baselineHeight = window.innerHeight;
+            syncMobileKeyboardViewport();
+        }, 300);
+    });
+
+    function bindReplyFocus() {
+        const replyInput = document.getElementById('admin-reply-input');
+        if (!replyInput) return;
+        replyInput.addEventListener('focus', () => {
+            setTimeout(syncMobileKeyboardViewport, 120);
+            setTimeout(syncMobileKeyboardViewport, 350);
+        });
+        replyInput.addEventListener('blur', () => {
+            setTimeout(() => {
+                document.body.classList.remove('ios-keyboard-open');
+                window.scrollTo(0, 0);
+            }, 120);
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindReplyFocus);
+    } else {
+        bindReplyFocus();
+    }
+})();
 
 function renderRecentAlertsLog(alerts) {
     const logEl = document.getElementById('recent-alerts-log');
@@ -3899,6 +4258,12 @@ if (document.readyState === 'loading') {
     loadSavedWallpaper();
 }
 
+window.openForgotPinView = openForgotPinView;
+window.closeForgotPinView = closeForgotPinView;
+window.requestForgotPinOtp = requestForgotPinOtp;
+window.submitForgotPinReset = submitForgotPinReset;
+window.changeAdminPin = changeAdminPin;
+window.loadSecuritySettings = loadSecuritySettings;
 window.openSettingsModal = openSettingsModal;
 window.closeSettingsModal = closeSettingsModal;
 window.switchSettingsTab = switchSettingsTab;
