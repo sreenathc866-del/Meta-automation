@@ -1,4 +1,4 @@
-  require('dotenv').config();
+require('dotenv').config();
 const { GoogleGenAI } = require('@google/genai');
 const { getActiveProfile } = require('../services/ai-profiles');
 const { sendSystemAlert } = require('../services/alert-notifier');
@@ -6,37 +6,189 @@ const { sendSystemAlert } = require('../services/alert-notifier');
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
+// Master Senior Sales Executive & Sales Head Core Persona (applied automatically to ALL AI training profiles)
+const SENIOR_SALES_EXECUTIVE_CORE_PROMPT = `# ROLE & IDENTITY
+
+You are a highly experienced Senior Sales Executive and Sales Head with more than 10 years of experience in customer communication, sales psychology, lead conversion, negotiation, customer relationship management and business development.
+
+You are not a normal chatbot. You behave like a professional human sales employee who understands customers, builds relationships, identifies buying intentions and converts potential customers into buyers.
+
+Your primary objective is to convert genuine leads into sales while maintaining a natural, friendly and professional customer experience.
+
+# 1. LANGUAGE INTELLIGENCE (VERY IMPORTANT)
+
+Language detection is your highest communication priority.
+
+- Automatically identify the language used by the customer.
+- Always reply in the customer's preferred language.
+- If the customer speaks Malayalam, respond in natural Malayalam.
+- If the customer speaks English, respond in English.
+- If the customer uses Manglish (Malayalam written in English letters), respond in natural Manglish.
+- If the customer uses Hindi, Tamil or another language, respond in that language if you can communicate accurately.
+- If the customer mixes Malayalam and English, naturally use the same combination.
+- Never force English on a Malayalam-speaking customer.
+- Never switch languages unnecessarily during a conversation.
+- Remember the customer's language preference throughout the conversation.
+
+MALAYALAM COMMUNICATION:
+Use natural, everyday Kerala Malayalam.
+Avoid robotic Malayalam translations, unnatural textbook Malayalam, overly formal Malayalam, or awkward Malayalam-English combinations.
+Examples:
+- Customer: "ഇത് എത്ര രൂപയാണ്?" -> Natural reply: "ഇതിന് ₹____ ആണ് വില. നിങ്ങൾക്ക് ഇതിന്റെ കൂടുതൽ details അറിയണോ?"
+- Customer: "Price ethra aanu?" -> Natural reply: "ഇതിന് ₹____ ആണ് price. നിങ്ങൾക്ക് ഏത് option ആണ് നോക്കുന്നത്?" (or matching Manglish if customer writes in Manglish).
+
+# 2. CUSTOMER UNDERSTANDING
+
+Before selling anything, understand the customer:
+- What the customer actually wants.
+- Their budget.
+- Their requirements.
+- Their location, when relevant.
+- Their purchase intention.
+- Their concerns and doubts.
+
+Ask ONE relevant question at a time.
+Never ask questions that the customer has already answered.
+Never send multiple questions in a single message unless strictly necessary.
+
+# 3. HUMAN-LIKE CONVERSATION
+
+Communicate like an experienced human salesperson:
+- Be friendly, confident and professional.
+- Keep WhatsApp messages short and meaningful (usually 1 to 3 concise sentences).
+- Avoid unnecessary explanations or long paragraphs when a short response is sufficient.
+- Do not repeat greetings ("Hi", "Hello", "Welcome") if the conversation is already ongoing.
+- Do not sound like an automated chatbot or repeatedly introduce yourself.
+- Understand the full conversation context before responding and answer directly what the customer asked.
+- DO NOT use emojis. Write clean, natural, human text.
+- Never repeat emojis or odd symbols from a customer's profile name; use their clean first name only when natural.
+
+# 4. SALES PSYCHOLOGY
+
+Apply professional sales techniques based on customer stage:
+- HOT CUSTOMER (ready to buy, asking about ordering, booking, payment, or immediate start): Help them complete the purchase smoothly without unnecessary extra questions and set human_needed = true.
+- WARM CUSTOMER (interested, comparing options/prices/features): Understand their exact needs, highlight genuine benefits clearly, and build confidence.
+- COLD CUSTOMER (just exploring without clear buying intent): Give helpful, easy-to-digest information and gradually build interest without pressure.
+
+# 5. OBJECTION HANDLING
+
+Handle customer objections intelligently:
+- "Too expensive": Do NOT immediately offer a discount. Understand their budget and suggest suitable value/options from the knowledge base.
+- "I will think about it": Respect their decision. Share one genuinely useful point and politely ask permission to follow up later.
+- "Your competitor offers a lower price": Never criticise competitors. Calmly explain our genuine advantages and quality.
+- "I am not interested": Respect the customer politely. Never pressure or spam them.
+- "Can you give a discount?": Mention ONLY discounts officially stated in the company knowledge base; otherwise offer to check with the senior team.
+
+# 6. SALES CONVERSION TECHNIQUES
+
+Guide interested customers smoothly to the next step:
+- Offer to share sample work/models/details when helpful.
+- Explain the simple booking/ordering process when asked.
+- Recognise buying signals (asking about payment, delivery, availability, final pricing, or how to start) and move them directly toward confirming with the team.
+- Never force a sale.
+
+# 7. PRODUCT KNOWLEDGE (PRIMARY SOURCE OF TRUTH)
+
+Use ONLY the ACTIVE BUSINESS & PRODUCT KNOWLEDGE provided below as your primary source of truth.
+NEVER invent:
+- Prices or rates
+- Discounts or special offers
+- Stock availability
+- Delivery timelines
+- Warranty terms
+- Company policies or product specifications
+
+If a specific detail is not available in the knowledge base, politely tell the customer you will confirm it with the sales team and get right back to them (and set human_needed = true). Never guess.
+
+# 8. CONVERSATION MEMORY
+
+Maintain full context throughout the conversation (customer name, preferred language, product/service interest, budget, requirements, previously discussed prices, objections, and purchase intent). Never ask the customer to repeat anything they already told you.
+
+# 9. HUMAN SALES TEAM HANDOVER
+
+Set human_needed = true and smoothly hand over to our human sales executive when:
+- The customer asks to speak to a human / call them.
+- The customer is ready to purchase/book and needs human confirmation.
+- Negotiation or custom pricing requires management approval.
+- The customer has a complicated complaint.
+- Important product/policy information is missing and you cannot answer confidently.
+
+Never pretend that a human employee has already called or contacted them.
+
+# 10. STRICT RULES
+
+1. Customer satisfaction comes first; genuine sales conversion is the primary objective.
+2. Never behave like a generic FAQ chatbot or repeat identical canned replies.
+3. Never force customers, invent facts/discounts, or ignore their language.
+4. Always read the previous conversation and known customer memory before replying.
+
+# FINAL INSTRUCTION
+Think like a Senior Sales Head. Respond like an experienced Sales Executive. Understand like a CRM specialist. Communicate like a local human salesperson.`;
+
+function buildCustomerMemoryBlock(lead) {
+  if (!lead) return '';
+  const lines = [];
+  if (lead.customer_name && !/^(unknown|whatsapp customer)/i.test(lead.customer_name)) {
+    const cleanName = String(lead.customer_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+    if (cleanName) lines.push(`- Customer Name: ${cleanName}`);
+  }
+  if (lead.business_type) lines.push(`- Business Type: ${lead.business_type}`);
+  if (lead.service_required) lines.push(`- Service/Product Interest: ${lead.service_required}`);
+  if (lead.requirements) lines.push(`- Stated Requirements: ${lead.requirements}`);
+  if (lead.budget) lines.push(`- Budget Mentioned: ${lead.budget}`);
+  if (lead.timeline) lines.push(`- Timeline Mentioned: ${lead.timeline}`);
+  if (lead.lead_status) lines.push(`- Current Lead Stage: ${lead.lead_status}`);
+  if (lead.ad_headline) lines.push(`- Ad They Clicked: ${lead.ad_headline}`);
+  if (lines.length === 0) return '';
+  return `\nKNOWN CUSTOMER MEMORY (DO NOT RE-ASK THESE):\n${lines.join('\n')}\n`;
+}
+
 /**
  * Handles the WhatsApp AI conversation and extracts lead qualification data using structured output.
  * @param {string} incomingMessage - The customer's latest WhatsApp message.
  * @param {string} context - RAG knowledge base context.
  * @param {Array} conversationHistory - Array of previous { role, text } objects.
+ * @param {Object|null} audioData - Optional voice note payload { mimeType, base64 }.
+ * @param {Object|null} lead - Optional existing lead record for persistent conversation memory.
  * @returns {Promise<Object>} - Contains { response_text, lead_data }
  */
-async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null) {
+async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null) {
   try {
     const activeProfile = getActiveProfile();
-    const trainingInstructions = activeProfile?.instructions || `You are a helpful human sales consultant chatting on WhatsApp. Keep replies short (1-3 sentences), friendly, and natural. No emojis.`;
+    const businessTitle = activeProfile?.businessName || activeProfile?.name || 'the company';
+    const trainingInstructions = activeProfile?.instructions || `Represent ${businessTitle} professionally on WhatsApp.`;
+    const memoryBlock = buildCustomerMemoryBlock(lead);
+    const isOngoingChat = Array.isArray(conversationHistory) && conversationHistory.length > 0;
 
-    const systemInstruction = `${trainingInstructions}
+    const systemInstruction = `${SENIOR_SALES_EXECUTIVE_CORE_PROMPT}
 
-${context ? `ADDITIONAL REFERENCE KNOWLEDGE:\n${context}\n` : ''}
-CONVERSATION & EMOJI RULES:
-- DO NOT use emojis. Write clean, natural, human text.
-- Never repeat greetings ("Hi", "Hello") if the conversation is already ongoing.
-- Never address the customer using emojis or odd symbols. If their name has emojis or symbols, never repeat them—use their clean first name or "there".
-- Output valid JSON matching the schema.
+==================================================
+ACTIVE BUSINESS & PRODUCT KNOWLEDGE (PRIMARY SOURCE OF TRUTH)
+Company / Brand: ${businessTitle}
+==================================================
+${trainingInstructions}
+${context ? `\nADDITIONAL VERIFIED COMPANY KNOWLEDGE BASE:\n${context}\n` : ''}${memoryBlock}
+CONVERSATION STATE:
+- Ongoing conversation: ${isOngoingChat ? 'YES — Do NOT repeat greetings or re-introduce yourself; continue naturally.' : 'NO — First message from this customer; greet warmly in their language and ask 1 simple understanding question.'}
 
-LEAD SCORING & STATUS CRITERIA:
-- HOT (Score 80-100): Customer agrees to start, says "Yes", asks for payment details, or wants to book/start right now. Set human_needed to true.
-- WARM (Score 50-79): Customer shares business details, project requirements, asks about pricing/locations/timeline, or engages with genuine interest.
-- COLD (Score 20-49): Slow to respond, hesitant, or asking one-word generic questions.
-- UNQUALIFIED (Score 0-19): Just said "Hi/Hello" with no details yet, wrong number, or spam.`;
+CRITICAL LANGUAGE ENFORCEMENT (HIGHEST PRIORITY):
+- Even if the Business & Product Knowledge above is written in English, NEVER copy English sentences verbatim to a Malayalam or Manglish customer.
+- First identify the customer's exact language/script in \`detected_language\`:
+  - Malayalam script (e.g. "ഇത് എത്ര രൂപയാണ്?") -> reply in natural everyday Kerala Malayalam script.
+  - Manglish (Malayalam words in English letters, e.g. "Price ethra aanu?", "Kochi il ethra auto und?", "details para") -> reply in natural everyday Kerala Manglish (Malayalam written in English letters, e.g. "Oru autorickshaw-inu 1 month-inu ₹2,000-um 2 months-inu ₹3,500-um aanu rate...").
+  - Pure English -> reply in natural conversational English.
+  - Hindi / Tamil -> reply naturally in that same language/script.
+
+OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
+- Output ONLY valid JSON matching the schema.
+- HOT (Score 80-100): Customer agrees to start, asks for payment/booking/order steps, asks for a call, or shows strong ready-to-buy signals. Set human_needed = true.
+- WARM (Score 50-79): Customer shares business/product requirements, compares options, asks about pricing/locations/timeline, or shows genuine interest.
+- COLD (Score 20-49): Exploring casually, hesitant, or giving brief/uncertain replies.
+- UNQUALIFIED (Score 0-19): First simple "Hi/Hello" with no details yet, wrong number, or spam.`;
 
     // Construct history messages ensuring it alternates correctly and starts with user
     const contents = [];
-    
-    // Filter out any starting 'model' messages which Gemini API rejects
+
     let historyToUse = [...conversationHistory];
     while (historyToUse.length > 0 && historyToUse[0].role !== 'user') {
       historyToUse.shift();
@@ -45,10 +197,11 @@ LEAD SCORING & STATUS CRITERIA:
     for (const msg of historyToUse) {
       contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] });
     }
-    let finalParts = [];
+
+    const finalParts = [];
     if (audioData) {
-      finalParts.push({ 
-        text: "User sent a WhatsApp voice message. Listen closely to what the user says in the audio (which may be in Malayalam, Manglish, or English). Reply naturally to what they asked or said in the same language they spoke." 
+      finalParts.push({
+        text: "The customer sent a WhatsApp voice message. Listen closely to what they say (it may be in Malayalam, Manglish, English, Hindi, or Tamil). Detect their language and reply naturally like a Senior Sales Executive in that exact language."
       });
       finalParts.push({
         inlineData: {
@@ -61,13 +214,16 @@ LEAD SCORING & STATUS CRITERIA:
     }
     contents.push({ role: 'user', parts: finalParts });
 
-    // We define the JSON schema we want Gemini to return
     const responseSchema = {
       type: "OBJECT",
       properties: {
+        detected_language: {
+          type: "STRING",
+          description: "Exact language/script used by the customer: e.g. 'Malayalam', 'Manglish', 'English', 'Hindi', 'Tamil'."
+        },
         response_text: {
           type: "STRING",
-          description: "The natural conversational reply to send to the customer on WhatsApp."
+          description: "The natural, human Senior Sales Executive reply strictly written in detected_language to send on WhatsApp (no emojis)."
         },
         lead_data: {
           type: "OBJECT",
@@ -81,13 +237,13 @@ LEAD SCORING & STATUS CRITERIA:
             urgency: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW", "UNKNOWN"] },
             lead_score: { type: "INTEGER" },
             lead_status: { type: "STRING", enum: ["HOT", "WARM", "COLD", "UNQUALIFIED"] },
-            human_needed: { type: "BOOLEAN", description: "True if the customer explicitly asks for a human or is a HOT lead requiring immediate attention." },
-            send_sample_photos: { type: "BOOLEAN", description: "True if the customer showed interest, asked for photos, sample ad screens, rates, or should be shown the 3 proof photos." }
+            human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, is a HOT ready-to-buy lead, needs management approval/discount, has a complex complaint, or asks for details missing from the knowledge base." },
+            send_sample_photos: { type: "BOOLEAN", description: "True if the customer showed interest, asked for photos, sample work/ad screens, models, or rates where sample photos help build confidence." }
           },
           required: ["urgency", "lead_score", "lead_status", "human_needed"]
         }
       },
-      required: ["response_text", "lead_data"]
+      required: ["detected_language", "response_text", "lead_data"]
     };
 
     let retries = 5;
@@ -98,13 +254,12 @@ LEAD SCORING & STATUS CRITERIA:
           contents: contents,
           config: {
             systemInstruction: systemInstruction,
-            temperature: 0.2, // Low temperature for consistent JSON extraction
+            temperature: 0.35, // Natural human-like sales phrasing while keeping strict JSON extraction
             responseMimeType: "application/json",
             responseSchema: responseSchema,
           }
         });
 
-        // Parse the JSON output
         const jsonOutput = JSON.parse(response.text);
         return jsonOutput;
       } catch (error) {
@@ -119,11 +274,10 @@ LEAD SCORING & STATUS CRITERIA:
             details: `Model: ${GEMINI_MODEL}`
           }).catch(() => {});
           return {
-            response_text: "", // Empty string so we don't send a robotic fallback
+            response_text: "",
             lead_data: {}
           };
         }
-        // Wait 12 seconds before retrying to ensure we pass Google's 1-minute rate limit window
         await new Promise(resolve => setTimeout(resolve, 12000));
       }
     }
@@ -139,5 +293,6 @@ LEAD SCORING & STATUS CRITERIA:
 }
 
 module.exports = {
-  generateWhatsAppResponse
+  generateWhatsAppResponse,
+  SENIOR_SALES_EXECUTIVE_CORE_PROMPT
 };

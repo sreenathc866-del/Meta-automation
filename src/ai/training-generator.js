@@ -12,21 +12,20 @@ async function generateTrainingProfile(companyDetails, files = []) {
   const parts = [];
 
   parts.push({
-    text: `You are an expert AI sales trainer. Create a complete, human-like WhatsApp sales consultant training prompt based on the company details and any attached photos/brochures/rate cards below.
+    text: `You are a Senior Sales Head and AI sales trainer. Create a complete, structured company & product sales playbook based on the company details and any attached photos/brochures/rate cards below.
 
 COMPANY DETAILS PROVIDED BY USER:
 ${companyDetails || '(No text provided — extract all details from the attached images)'}
 
 REQUIREMENTS FOR THE GENERATED TRAINING PROMPT ("instructions"):
-1. Role: A real, polite, sharp human sales consultant chatting on WhatsApp (NOT a bot).
-2. Message style: Short, natural WhatsApp messages (1 to 3 sentences max). Never dump long essays or bullet lists.
-3. Language matching: Reply in natural English if the customer writes in English, or natural everyday Manglish/Malayalam if they write in Malayalam/Manglish.
-4. Step-by-step selling:
-   - Stage 1: Warm greeting + 1 simple sentence explaining what we offer + 1 easy discovery question (do NOT dump prices upfront).
-   - Stage 2: Explain the value/benefits simply.
-   - Stage 3: Share pricing/packages/timeline ONLY when the customer asks (include exact prices/details from the text or photos if provided).
-   - Stage 4: Closing — when interested or ready to start, tell them our team will connect shortly and mark them as HOT.
-5. Strict rules: NO EMOJIS. Never ask for phone number/email since we are already on WhatsApp.
+1. Note: The AI already has a built-in Senior Sales Executive persona (10+ years sales psychology, Malayalam/Manglish/English/Hindi/Tamil language matching, objection handling, memory, and human handover). Focus this profile on the EXACT business facts, value propositions, discovery questions, pricing, packages, offers, and closing flow for THIS specific company.
+2. Include all verified facts from the provided text and images:
+   - Brand/company overview & core unique advantages (why choose us over competitors, without bashing competitors)
+   - Exact products/services, packages, prices, timelines, locations, warranty/policies (ONLY what was provided — explicitly note to escalate to the sales team if a customer asks for unverified details or custom discounts)
+   - Ideal 1-question-at-a-time discovery flow (what to ask first to qualify budget, need, location, and urgency)
+   - Specific objection responses tailored to this business ("too expensive", "will think about it", competitor comparison)
+   - Clear closing / next step (demo, sample photos, booking, showroom visit, or sales executive callback)
+3. Enforce short, natural human WhatsApp replies (1–3 sentences), matching the customer's exact language (natural Kerala Malayalam, Manglish, English, etc.), NO EMOJIS, and never inventing prices or discounts.
 
 Return ONLY valid JSON matching the schema.`
   });

@@ -362,7 +362,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         if (!historySnap.empty) {
           const allMsgs = historySnap.docs.map(doc => doc.data());
           allMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-          chronologicalHistory = allMsgs.slice(-10);
+          chronologicalHistory = allMsgs.slice(-20);
         }
       } catch (convErr) {
         console.warn('[WhatsApp] Failed to fetch conversation history:', convErr.message);
@@ -431,41 +431,11 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     await markMessageAsRead(messageId);
   }
 
-  const cleanMessage = incomingMessage.trim().toLowerCase();
-  const isGreeting = /^(hello|hi|hey|good morning|good afternoon|good evening|good night)$/i.test(cleanMessage);
-
   // Check active AI training profile
   const activeProfile = getActiveProfile();
   if (!activeProfile) {
     console.log(`[WhatsApp] All AI training profiles are currently PAUSED. Skipping AI auto-reply for ${phoneNumber}.`);
     return;
-  }
-
-  if (isGreeting) {
-    // Strip emojis and check if the name is an actual human name (not just emoji, phone digits, or generic 'user')
-    const strippedName = (customerName || '')
-      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2300}-\u{23FF}]/gu, '')
-      .trim();
-
-    const isActualName = strippedName && 
-      !/^(unknown|customer|user|whatsapp customer)$/i.test(strippedName) && 
-      !/^\+?\d{6,15}$/.test(strippedName);
-
-    const displayName = isActualName ? strippedName : 'there';
-    const brandName = activeProfile.businessName || 'Street Talks';
-    const instantReply = `Hi ${displayName}! Welcome to ${brandName}.`;
-    const wamid = await sendWhatsAppMessage(phoneNumber, instantReply);
-    
-    if (lead) {
-      await db.collection('conversations').add({
-        lead_id: lead.id,
-        sender: 'ai',
-        message: instantReply,
-        wamid: wamid || null,
-        timestamp: new Date().toISOString()
-      }).catch(() => {});
-    }
-    return; // Stop here, no need to run RAG for simple greeting
   }
 
   // 2. RAG Search (only use autorickshaw knowledge.md if autorickshaw profile is active)
@@ -475,9 +445,9 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     context = await searchOqulixKnowledge(incomingMessage);
   }
 
-  // 3. Gemini AI Response & Lead Qualification
+  // 3. Gemini AI Response & Lead Qualification (with full conversation memory & Senior Sales Executive persona)
   console.log(`[WhatsApp] Generating AI response using active profile "${activeProfile.name}"...`);
-  const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData);
+  const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead);
   
   const responseText = aiResult.response_text;
   const leadData = aiResult.lead_data || {};
