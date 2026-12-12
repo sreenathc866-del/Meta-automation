@@ -396,7 +396,7 @@ function renderLeads() {
             </div>
             <div class="lead-meta" style="display: flex; justify-content: space-between; align-items: center; margin-top: 2px;">
                 <span style="display: flex; align-items: center; gap: 4px;">
-                    ${isCalled ? '<span style="color: #10b981; font-size: 0.85rem;" title="Called">✓</span>' : ''}
+                    ${callStatus === 'CALLED' ? '<span style="color: #10b981; font-size: 0.85rem;" title="Called">✓</span>' : ''}
                     <span>${lead.phone_number}</span>
                 </span>
                 <span>${timeStr}</span>
