@@ -438,6 +438,47 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     return;
   }
 
+  // Instant personalized greeting for simple greetings (hi, hello, hey, hlo, good morning, etc.)
+  const cleanGreetingMsg = incomingMessage.trim().toLowerCase().replace(/[!.,?]+$/g, '').trim();
+  const timeGreetingMatch = cleanGreetingMsg.match(/^(good morning|good afternoon|good evening|good night|gm)$/i);
+  const simpleGreetingMatch = /^(hi+|hello+|hey+|hlo+|hai+|helo+|hellow+)$/i.test(cleanGreetingMsg);
+
+  if (timeGreetingMatch || simpleGreetingMatch) {
+    const strippedName = (customerName || '')
+      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2300}-\u{23FF}]/gu, '')
+      .trim();
+
+    const isActualName = strippedName &&
+      !/^(unknown|customer|user|whatsapp customer)$/i.test(strippedName) &&
+      !/^\+?\d{6,15}$/.test(strippedName);
+
+    const displayName = isActualName ? strippedName : 'there';
+    const brandName = activeProfile.businessName || 'Street Talks';
+
+    let greetingPrefix = 'Hi';
+    if (timeGreetingMatch) {
+      const raw = timeGreetingMatch[1].toLowerCase();
+      if (raw === 'gm' || raw === 'good morning') greetingPrefix = 'Good morning';
+      else if (raw === 'good afternoon') greetingPrefix = 'Good afternoon';
+      else if (raw === 'good evening') greetingPrefix = 'Good evening';
+      else if (raw === 'good night') greetingPrefix = 'Good night';
+    }
+
+    const instantReply = `${greetingPrefix} ${displayName}! Welcome to ${brandName}.`;
+    const wamid = await sendWhatsAppMessage(phoneNumber, instantReply);
+
+    if (lead) {
+      await db.collection('conversations').add({
+        lead_id: lead.id,
+        sender: 'ai',
+        message: instantReply,
+        wamid: wamid || null,
+        timestamp: new Date().toISOString()
+      }).catch(() => {});
+    }
+    return;
+  }
+
   // 2. RAG Search (only use autorickshaw knowledge.md if autorickshaw profile is active)
   let context = '';
   if (activeProfile.id === 'autorickshaw_ads') {
