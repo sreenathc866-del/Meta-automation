@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=31">
+    <link rel="stylesheet" href="style.css?v=32">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -266,6 +266,7 @@
                 <button id="filter-hot-btn" class="wa-filter-chip" onclick="setFilter('HOT')">🔥 HOT</button>
                 <button id="filter-not-called-btn" class="wa-filter-chip" onclick="setFilter('NOT_CALLED')">Not Called</button>
                 <button id="filter-not-taken-btn" class="wa-filter-chip" onclick="setFilter('NOT_TAKEN')">Not Taken</button>
+                <button id="filter-spam-btn" class="wa-filter-chip" onclick="setFilter('SPAM')">🚫 Spam</button>
                 <button id="filter-broadcasts-btn" class="wa-filter-chip" onclick="setFilter('BROADCASTS')">
                     Broadcasts
                     <span id="unread-broadcasts-badge" style="display: none; background: #ef4444; color: white; font-size: 0.68rem; padding: 1px 5px; border-radius: 10px; font-weight: 700;">0</span>
@@ -1630,7 +1631,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=55"></script>
+    <script src="app.js?v=56"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

@@ -8,6 +8,15 @@ const axios = require('axios');
 // In-memory set to guarantee photos are ONLY sent ONCE per phone number across the session
 const photosSentNumbers = new Set();
 
+// In-memory 1-minute flood tracker (10+ messages in 60s -> mark SPAM & pause AI)
+const incomingTimestampsByPhone = new Map();
+const SPAM_WINDOW_MS = 60 * 1000;
+const SPAM_THRESHOLD = 10;
+
+// In-memory 15-minute greeting cooldown tracker per phone number
+const recentGreetingStateByPhone = new Map();
+const GREETING_COOLDOWN_MS = 15 * 60 * 1000;
+
 // You can use axios to send messages back to WhatsApp API
 // const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 // const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_ID;
@@ -308,6 +317,44 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       }
     }
 
+    // Check permanent SPAM status or human handoff
+    if (lead && (lead.is_spam || lead.lead_status === 'SPAM')) {
+      console.log(`[WhatsApp] Lead ${phoneNumber} is marked as SPAM. AI auto-reply paused.`);
+      await db.collection('conversations').add({
+        lead_id: lead.id,
+        sender: 'customer',
+        message: incomingMessage,
+        timestamp: new Date().toISOString()
+      }).catch(() => {});
+      return;
+    }
+
+    // 1-Minute Flood / Spam Detection (10+ messages in 60 seconds)
+    const nowMs = Date.now();
+    const recentTs = (incomingTimestampsByPhone.get(phoneNumber) || []).filter(t => nowMs - t < SPAM_WINDOW_MS);
+    recentTs.push(nowMs);
+    incomingTimestampsByPhone.set(phoneNumber, recentTs);
+
+    if (recentTs.length >= SPAM_THRESHOLD) {
+      console.warn(`[WhatsApp SPAM] ${phoneNumber} sent ${recentTs.length} messages in 1 minute. Marking as SPAM & pausing AI.`);
+      if (lead) {
+        await db.collection('leads').doc(lead.id).update({
+          lead_status: 'SPAM',
+          is_spam: true,
+          human_needed: true,
+          spam_detected_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        }).catch(() => {});
+        await db.collection('conversations').add({
+          lead_id: lead.id,
+          sender: 'system',
+          message: 'AI_PAUSED',
+          timestamp: new Date().toISOString()
+        }).catch(() => {});
+      }
+      return;
+    }
+
     // Check human handoff and pause logic
     if (lead && lead.human_needed && lead.assigned_agent) {
       console.log(`[WhatsApp] Human agent is explicitly assigned. AI skipping automatic response.`);
@@ -464,7 +511,29 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       else if (raw === 'good night') greetingPrefix = 'Good night';
     }
 
-    const instantReply = `${greetingPrefix} ${displayName}! Welcome to ${brandName}.`;
+    // 15-minute greeting cooldown check
+    const nowMs = Date.now();
+    const prevGreeting = recentGreetingStateByPhone.get(phoneNumber);
+    const withinCooldown = prevGreeting && (nowMs - prevGreeting.lastGreetingAt < GREETING_COOLDOWN_MS);
+
+    let instantReply = '';
+    if (withinCooldown) {
+      if (timeGreetingMatch && !prevGreeting.sentTimeGreeting) {
+        // Customer sent hi/hello earlier, now sent Good morning/etc. -> reply ONLY the time greeting
+        instantReply = `${greetingPrefix} ${displayName}!`;
+        prevGreeting.sentTimeGreeting = true;
+      } else {
+        console.log(`[WhatsApp] Ignoring extra greeting from ${phoneNumber} (15-min cooldown active).`);
+        return;
+      }
+    } else {
+      instantReply = `${greetingPrefix} ${displayName}! Welcome to ${brandName}.`;
+      recentGreetingStateByPhone.set(phoneNumber, {
+        lastGreetingAt: nowMs,
+        sentTimeGreeting: Boolean(timeGreetingMatch)
+      });
+    }
+
     const wamid = await sendWhatsAppMessage(phoneNumber, instantReply);
 
     if (lead) {

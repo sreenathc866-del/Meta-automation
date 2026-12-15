@@ -1508,3 +1508,9 @@ body.dark-mode .wa-date-pill {
     color: #d1d7db;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
+
+.status-badge.SPAM {
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fca5a5;
+}

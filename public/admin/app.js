@@ -498,6 +498,7 @@ function setFilter(filterType) {
         HOT: 'filter-hot-btn',
         NOT_CALLED: 'filter-not-called-btn',
         NOT_TAKEN: 'filter-not-taken-btn',
+        SPAM: 'filter-spam-btn',
         BROADCASTS: 'filter-broadcasts-btn'
     };
     Object.entries(btnMap).forEach(([key, id]) => {
@@ -663,6 +664,8 @@ function renderLeads() {
             });
         } else if (currentFilter === 'NOT_TAKEN') {
             leadsToRender = leadsToRender.filter(l => l.call_status === 'NOT_TAKEN');
+        } else if (currentFilter === 'SPAM') {
+            leadsToRender = leadsToRender.filter(l => l.lead_status === 'SPAM' || l.is_spam === true);
         }
     }
 
@@ -725,7 +728,7 @@ function renderLeads() {
                 </div>
                 <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px;">
                     ${calledBadgeHtml}
-                    <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>
+                    <span class="status-badge ${lead.lead_status}">${lead.lead_status === 'SPAM' ? '🚫 SPAM' : lead.lead_status}</span>
                 </div>
             </div>
         `;
