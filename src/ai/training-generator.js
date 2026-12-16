@@ -1,8 +1,4 @@
-require('dotenv').config();
-const { GoogleGenAI } = require('@google/genai');
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const { getGeminiClient, getGeminiModel } = require('./gemini-client');
 
 /**
  * Generates a complete, human-style WhatsApp sales consultant training profile
@@ -64,8 +60,9 @@ Return ONLY valid JSON matching the schema.`
     required: ['name', 'businessName', 'description', 'instructions']
   };
 
+  const ai = getGeminiClient();
   const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
+    model: getGeminiModel(),
     contents: [{ role: 'user', parts }],
     config: {
       temperature: 0.4,

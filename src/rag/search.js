@@ -1,13 +1,8 @@
-require('dotenv').config();
-const { GoogleGenAI } = require('@google/genai');
+const { getGeminiClient, getEmbeddingModel, isGeminiConfigured } = require('../ai/gemini-client');
 const { db } = require('../services/firebase');
 
 const fs = require('fs');
 const path = require('path');
-
-// Initialize Gemini client
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || 'gemini-embedding-2';
 
 // Read local knowledge file on demand so updates reflect immediately
 function getLocalKnowledge() {
@@ -42,10 +37,11 @@ function cosineSimilarity(vecA, vecB) {
 async function searchOqulixKnowledge(question) {
   try {
     const docsSnap = await db.collection('documents').get();
-    if (!docsSnap.empty) {
+    if (!docsSnap.empty && isGeminiConfigured()) {
       // 1. Create embedding for the question
+      const ai = getGeminiClient();
       const response = await ai.models.embedContent({
-        model: EMBEDDING_MODEL,
+        model: getEmbeddingModel(),
         contents: question,
       });
       const queryEmbedding = response.embeddings[0].values;

@@ -1,10 +1,6 @@
-require('dotenv').config();
-const { GoogleGenAI } = require('@google/genai');
+const { getGeminiClient, getGeminiModel, isGeminiConfigured } = require('./gemini-client');
 const { getActiveProfile } = require('../services/ai-profiles');
 const { sendSystemAlert } = require('../services/alert-notifier');
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 // Master Senior Sales Executive & Sales Head Core Persona (applied automatically to ALL AI training profiles)
 const SENIOR_SALES_EXECUTIVE_CORE_PROMPT = `# ROLE & IDENTITY
@@ -246,11 +242,18 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
       required: ["detected_language", "response_text", "lead_data"]
     };
 
+    if (!isGeminiConfigured()) {
+      console.warn('[WhatsApp] GEMINI_API_KEY is not configured in .env. Skipping AI response.');
+      return { response_text: "", lead_data: {} };
+    }
+
     let retries = 5;
     while (retries > 0) {
+      const modelName = getGeminiModel();
       try {
+        const ai = getGeminiClient();
         const response = await ai.models.generateContent({
-          model: GEMINI_MODEL,
+          model: modelName,
           contents: contents,
           config: {
             systemInstruction: systemInstruction,
@@ -263,6 +266,10 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
         const jsonOutput = JSON.parse(response.text);
         return jsonOutput;
       } catch (error) {
+        if (!isGeminiConfigured()) {
+          console.warn('[WhatsApp] GEMINI_API_KEY removed during request. Stopping retries.');
+          return { response_text: "", lead_data: {} };
+        }
         console.error(`[WhatsApp] Gemini API Error (Retries left: ${retries - 1}):`, error.message || error);
         retries--;
         if (retries === 0) {
@@ -271,7 +278,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
             category: 'AI',
             title: 'WhatsApp Gemini AI Failed After Retries',
             message: error.message || String(error),
-            details: `Model: ${GEMINI_MODEL}`
+            details: `Model: ${modelName}`
           }).catch(() => {});
           return {
             response_text: "",

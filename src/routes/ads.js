@@ -9,14 +9,17 @@ const fs = require('fs');
 const path = require('path');
 const { db, bucket } = require('../services/firebase');
 const metaAdsService = require('../services/meta-ads');
+const { getWhatsAppConfig } = require('../services/whatsapp-handler');
+const envManager = require('../config/env-manager');
 const { sendSystemAlert } = require('../services/alert-notifier');
 const { generateAdCreatives } = require('../ai/ad-gemini');
 
 // Helper to verify admin token/session if configured (extensible for Firebase auth headers)
 function checkAuth(req, res, next) {
-  // If FIREBASE_REQUIRE_AUTH is true, verify Authorization bearer token
+  envManager.syncEnvIfChanged();
+  // If REQUIRE_ADMIN_AUTH is true, verify Authorization bearer token
   const authHeader = req.headers.authorization;
-  if (process.env.REQUIRE_ADMIN_AUTH === 'true' && !authHeader) {
+  if (envManager.getEnv('REQUIRE_ADMIN_AUTH') === 'true' && !authHeader) {
     return res.status(401).json({ error: 'Unauthorized. Admin authorization header required.' });
   }
   next();
@@ -28,19 +31,41 @@ router.use(checkAuth);
  * 1. Connected Accounts Discovery
  */
 router.get('/accounts', async (req, res) => {
+  const whatsappConnected = getWhatsAppConfig().configured;
+  const metaAdsConfigured = metaAdsService.isMetaAdsConfigured();
+
+  if (!metaAdsConfigured) {
+    return res.json({
+      success: true,
+      metaAdsConnected: false,
+      whatsappConnected,
+      adAccounts: [],
+      pages: [],
+      metaError: 'META_ADS_ACCESS_TOKEN is not configured in .env'
+    });
+  }
+
   try {
     const adAccounts = await metaAdsService.getAdAccounts();
     const pages = await metaAdsService.getPagesAndInstagramAccounts();
-    const whatsappConnected = !!(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
     res.json({
       success: true,
+      metaAdsConnected: adAccounts.length > 0 || pages.length > 0,
       adAccounts,
       pages,
       whatsappConnected
     });
   } catch (err) {
+    const metaError = err.response?.data?.error?.message || err.message;
     console.error('Meta Accounts fetch error:', err.response?.data || err.message);
-    res.status(500).json({ error: err.response?.data?.error?.message || err.message });
+    res.json({
+      success: true,
+      metaAdsConnected: false,
+      adAccounts: [],
+      pages: [],
+      whatsappConnected,
+      metaError
+    });
   }
 });
 
@@ -121,8 +146,8 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
 
     // 3. Upload to Meta Ad Account if adAccountId is passed or configured
     let metaImageHash = null;
-    const targetAdAccount = adAccountId || process.env.META_AD_ACCOUNT_ID;
-    if (targetAdAccount) {
+    const targetAdAccount = adAccountId || metaAdsService.getConfiguredAdAccountId();
+    if (targetAdAccount && metaAdsService.isMetaAdsConfigured()) {
       try {
         const metaRes = await metaAdsService.uploadAdImage(targetAdAccount, file.buffer.toString('base64'), file.originalname);
         metaImageHash = metaRes.hash;
@@ -155,44 +180,48 @@ router.get('/campaigns', async (req, res) => {
       console.warn('[Ads] Note: Could not fetch campaigns from DB:', dbErr.message);
     }
 
-    // Fetch campaigns live from Meta Graph API
+    // Fetch campaigns live from Meta Graph API (only if Meta Ads credentials exist in .env)
     let liveCampaigns = [];
-    try {
-      const metaCamps = await metaAdsService.getLiveCampaigns();
-      liveCampaigns = metaCamps.map(mc => {
-        // Look for budget on campaign or its first adset
-        let b = 0;
-        if (mc.daily_budget) {
-          b = parseInt(mc.daily_budget, 10) / 100;
-        } else if (mc.adsets?.data?.length > 0 && mc.adsets.data[0].daily_budget) {
-          b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
-        }
+    let metaLiveFetchSucceeded = false;
+    if (metaAdsService.isMetaAdsConfigured() && metaAdsService.getConfiguredAdAccountId()) {
+      try {
+        const metaCamps = await metaAdsService.getLiveCampaigns();
+        metaLiveFetchSucceeded = true;
+        liveCampaigns = metaCamps.map(mc => {
+          // Look for budget on campaign or its first adset
+          let b = 0;
+          if (mc.daily_budget) {
+            b = parseInt(mc.daily_budget, 10) / 100;
+          } else if (mc.adsets?.data?.length > 0 && mc.adsets.data[0].daily_budget) {
+            b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
+          }
 
-        return {
-          id: mc.id,
-          meta_campaign_id: mc.id,
-          name: mc.name,
-          destinationType: mc.objective || 'META_CAMPAIGN',
-          dailyBudget: b,
-          approved: true,
-          published: true,
-          status: mc.status || 'PAUSED',
-          source: 'META_LIVE'
-        };
-      });
-    } catch (metaErr) {
-      console.warn('[Ads] Note: Could not fetch live campaigns from Meta:', metaErr.message);
+          return {
+            id: mc.id,
+            meta_campaign_id: mc.id,
+            name: mc.name,
+            destinationType: mc.objective || 'META_CAMPAIGN',
+            dailyBudget: b,
+            approved: true,
+            published: true,
+            status: mc.status || 'PAUSED',
+            source: 'META_LIVE'
+          };
+        });
+      } catch (metaErr) {
+        console.warn('[Ads] Note: Could not fetch live campaigns from Meta:', metaErr.message);
+      }
     }
 
     // Merge without duplicates (favor stored campaign for draft metadata, but sync published status and live status)
     const liveById = new Map(liveCampaigns.map(lc => [lc.id, lc]));
     
     // For stored campaigns that have been published to Meta:
-    // If the campaign was deleted/archived on Meta, clean it up from Firestore!
+    // Only clean up deleted/archived campaigns when live Meta sync actually succeeded
     const validStored = [];
     for (const c of storedCampaigns) {
       if (c.meta_campaign_id) {
-        if (!liveById.has(c.meta_campaign_id)) {
+        if (metaLiveFetchSucceeded && !liveById.has(c.meta_campaign_id)) {
           // Campaign was deleted/archived on Meta! Auto-delete from DB so it doesn't linger
           try {
             await db.collection('ad_campaigns').doc(c.id).delete();
@@ -203,12 +232,16 @@ router.get('/campaigns', async (req, res) => {
           continue; // do not include in response
         }
         const live = liveById.get(c.meta_campaign_id);
-        validStored.push({
-          ...c,
-          status: live.status,
-          dailyBudget: live.dailyBudget || c.dailyBudget,
-          source: 'META_LIVE'
-        });
+        if (live) {
+          validStored.push({
+            ...c,
+            status: live.status,
+            dailyBudget: live.dailyBudget || c.dailyBudget,
+            source: 'META_LIVE'
+          });
+        } else {
+          validStored.push(c);
+        }
       } else {
         // Unsaved or unpublished local draft
         validStored.push(c);
@@ -365,7 +398,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       primaryText: c.primaryText,
       description: c.description,
       callToActionType: c.callToActionType || (c.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
-      whatsappPhoneNumber: c.whatsappPhoneNumber || process.env.WHATSAPP_PHONE_NUMBER_ID,
+      whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       websiteUrl: c.websiteUrl,
       leadGenFormId: c.leadGenFormId
     });

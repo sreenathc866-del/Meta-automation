@@ -1,5 +1,5 @@
-require('dotenv').config();
 const axios = require('axios');
+const envManager = require('../config/env-manager');
 
 /**
  * Converts text to speech using Fish Audio API.
@@ -8,11 +8,13 @@ const axios = require('axios');
  * @returns {Promise<Buffer>} - The generated audio buffer.
  */
 async function textToSpeech(text) {
-  if (!process.env.FISH_AUDIO_API_KEY) {
-    throw new Error('FISH_AUDIO_API_KEY is missing from environment variables.');
+  const apiKey = envManager.getEnv('FISH_AUDIO_API_KEY');
+  const voiceId = envManager.getEnv('FISH_AUDIO_VOICE_ID');
+  if (!apiKey) {
+    throw new Error('FISH_AUDIO_API_KEY is missing from .env.');
   }
-  if (!process.env.FISH_AUDIO_VOICE_ID) {
-    throw new Error('FISH_AUDIO_VOICE_ID is missing from environment variables.');
+  if (!voiceId) {
+    throw new Error('FISH_AUDIO_VOICE_ID is missing from .env.');
   }
   if (!text || text.trim() === '') {
     throw new Error('Text is empty.');
@@ -23,14 +25,14 @@ async function textToSpeech(text) {
       'https://api.fish.audio/v1/tts',
       {
         text: text,
-        reference_id: process.env.FISH_AUDIO_VOICE_ID,
+        reference_id: voiceId,
         format: "mp3",
         mp3_bitrate: 64, // Reduce bitrate for phone calls
         latency: "normal"
       },
       {
         headers: {
-          'Authorization': `Bearer ${process.env.FISH_AUDIO_API_KEY}`,
+          'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
         },
         responseType: 'arraybuffer' // Request binary audio response

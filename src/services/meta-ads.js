@@ -2,62 +2,121 @@
  * Meta Marketing API Service
  * Supports Facebook & Instagram Ads creation, editing, pausing/resuming,
  * insights reporting, Click-to-WhatsApp ads, and Lead Gen forms.
+ * Dynamically reads credentials & API version from .env on every call.
  */
-require('dotenv').config();
 const axios = require('axios');
+const envManager = require('../config/env-manager');
 
-const GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION || 'v20.0';
-const GRAPH_BASE_URL = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
+const META_ADS_ENV_KEYS = [
+  'META_ADS_ACCESS_TOKEN',
+  'META_AD_ACCOUNT_ID',
+  'META_GRAPH_API_VERSION',
+  'COMPANY_WEBSITE_URL'
+];
+
+envManager.onEnvChange((event) => {
+  if (event.hasAny(META_ADS_ENV_KEYS) || event.fileExists === false) {
+    if (isMetaAdsConfigured()) {
+      console.log(
+        `[Meta Ads] Configuration updated from .env -> adAccountId=${getConfiguredAdAccountId() || '(auto)'}, version=${getGraphApiVersion()}`
+      );
+    } else {
+      console.warn('[Meta Ads] META_ADS_ACCESS_TOKEN removed/cleared from .env -> Meta Ads disconnected.');
+    }
+  }
+});
+
+function getGraphApiVersion() {
+  return envManager.getEnv('META_GRAPH_API_VERSION', 'v20.0');
+}
+
+function getGraphBaseUrl() {
+  return `https://graph.facebook.com/${getGraphApiVersion()}`;
+}
 
 /**
- * Returns access token from env or user context.
- * Falls back to WHATSAPP_ACCESS_TOKEN if META_ADS_ACCESS_TOKEN is not defined.
+ * Returns the Meta Ads access token strictly from META_ADS_ACCESS_TOKEN in .env.
+ * If removed or cleared, Meta Ads cleanly disconnects.
  */
 function getMetaAccessToken() {
-  return process.env.META_ADS_ACCESS_TOKEN || process.env.WHATSAPP_ACCESS_TOKEN;
+  return envManager.getEnv('META_ADS_ACCESS_TOKEN', '');
+}
+
+function getConfiguredAdAccountId() {
+  return envManager.getEnv('META_AD_ACCOUNT_ID', '');
+}
+
+function isMetaAdsConfigured() {
+  return Boolean(getMetaAccessToken());
+}
+
+function getMetaAdsStatus() {
+  return {
+    configured: isMetaAdsConfigured(),
+    adAccountId: getConfiguredAdAccountId() || null,
+    graphApiVersion: getGraphApiVersion()
+  };
+}
+
+function normalizeAdAccountId(id) {
+  const clean = String(id || '').trim();
+  if (!clean) return '';
+  return clean.startsWith('act_') ? clean : `act_${clean}`;
 }
 
 /**
  * Get connected Ad Accounts accessible by the access token.
+ * Prioritizes META_AD_ACCOUNT_ID from .env when set.
  */
 async function getAdAccounts() {
   const token = getMetaAccessToken();
-  if (!token) throw new Error('Meta Access Token missing in server configuration');
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
+  const graphBaseUrl = getGraphBaseUrl();
+  const configuredId = getConfiguredAdAccountId();
+  const normalizedConfigured = normalizeAdAccountId(configuredId);
+  const configuredDigits = normalizedConfigured.replace(/^act_/, '');
+
+  let accounts = [];
   try {
-    const response = await axios.get(`${GRAPH_BASE_URL}/me/adaccounts`, {
+    const response = await axios.get(`${graphBaseUrl}/me/adaccounts`, {
       params: {
         fields: 'id,account_id,name,account_status,currency,timezone_name,amount_spent,balance,funding_source_details,min_daily_budget,business{id,name}',
         access_token: token
       }
     });
 
-    const accounts = response.data?.data || [];
-    if (accounts.length > 0) return accounts;
+    accounts = response.data?.data || [];
   } catch (err) {
     console.warn('[Meta Ads] /me/adaccounts call warning:', err.response?.data?.error?.message || err.message);
   }
 
-  // Fallback to directly fetching the configured META_AD_ACCOUNT_ID (System User token support)
-  const configuredId = process.env.META_AD_ACCOUNT_ID;
-  if (configuredId) {
-    const actId = configuredId.startsWith('act_') ? configuredId : `act_${configuredId}`;
+  // If META_AD_ACCOUNT_ID is specified in .env, prioritize it first (or fetch it directly)
+  if (normalizedConfigured) {
+    const matchIdx = accounts.findIndex(
+      (a) => a.id === normalizedConfigured || String(a.account_id) === configuredDigits
+    );
+    if (matchIdx !== -1) {
+      const [matched] = accounts.splice(matchIdx, 1);
+      return [matched, ...accounts];
+    }
+
     try {
-      const directRes = await axios.get(`${GRAPH_BASE_URL}/${actId}`, {
+      const directRes = await axios.get(`${graphBaseUrl}/${normalizedConfigured}`, {
         params: {
           fields: 'id,account_id,name,account_status,currency,timezone_name,amount_spent,balance,funding_source_details,min_daily_budget,business{id,name}',
           access_token: token
         }
       });
       if (directRes.data && directRes.data.id) {
-        return [directRes.data];
+        return [directRes.data, ...accounts];
       }
     } catch (directErr) {
       console.warn('[Meta Ads] Direct ad account lookup warning:', directErr.response?.data?.error?.message || directErr.message);
     }
   }
 
-  return [];
+  return accounts;
 }
 
 /**
@@ -65,9 +124,9 @@ async function getAdAccounts() {
  */
 async function getPagesAndInstagramAccounts() {
   const token = getMetaAccessToken();
-  if (!token) throw new Error('Meta Access Token missing in server configuration');
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${GRAPH_BASE_URL}/me/accounts`, {
+  const response = await axios.get(`${getGraphBaseUrl()}/me/accounts`, {
     params: {
       fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url}',
       access_token: token
@@ -82,9 +141,9 @@ async function getPagesAndInstagramAccounts() {
  */
 async function searchTargeting(type = 'adinterest', query) {
   const token = getMetaAccessToken();
-  if (!token) throw new Error('Meta Access Token missing in server configuration');
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${GRAPH_BASE_URL}/search`, {
+  const response = await axios.get(`${getGraphBaseUrl()}/search`, {
     params: {
       type: type, // 'adinterest' or 'adgeolocation'
       q: query,
@@ -100,10 +159,12 @@ async function searchTargeting(type = 'adinterest', query) {
  */
 async function uploadAdImage(adAccountId, imageBase64, filename = 'ad-creative.jpg') {
   const token = getMetaAccessToken();
-  const cleanAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
 
   const response = await axios.post(
-    `${GRAPH_BASE_URL}/${cleanAccountId}/adimages`,
+    `${getGraphBaseUrl()}/${cleanAccountId}/adimages`,
     {
       filename: filename,
       bytes: imageBase64
@@ -118,7 +179,7 @@ async function uploadAdImage(adAccountId, imageBase64, filename = 'ad-creative.j
 
   const images = response.data?.images;
   if (!images) throw new Error('Failed to retrieve uploaded image hash from Meta');
-  
+
   // Format is { [filename]: { hash: '...', url: '...' } }
   const firstKey = Object.keys(images)[0];
   return images[firstKey];
@@ -129,7 +190,9 @@ async function uploadAdImage(adAccountId, imageBase64, filename = 'ad-creative.j
  */
 async function createCampaign(adAccountId, { name, objective, status = 'PAUSED', dailyBudget }) {
   const token = getMetaAccessToken();
-  const cleanAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
 
   const payload = {
     name: name,
@@ -139,7 +202,7 @@ async function createCampaign(adAccountId, { name, objective, status = 'PAUSED',
     is_adset_budget_sharing_enabled: false
   };
 
-  const response = await axios.post(`${GRAPH_BASE_URL}/${cleanAccountId}/campaigns`, payload, {
+  const response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/campaigns`, payload, {
     params: { access_token: token }
   });
 
@@ -162,12 +225,14 @@ async function createAdSet(adAccountId, {
   pageId
 }) {
   const token = getMetaAccessToken();
-  const cleanAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
 
   const payload = {
     campaign_id: campaignId,
     name: name,
-    daily_budget: dailyBudgetInCents, // e.g., 500 for $5.00 or local currency sub-units
+    daily_budget: dailyBudgetInCents,
     billing_event: billingEvent,
     optimization_goal: optimizationGoal,
     bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
@@ -190,7 +255,7 @@ async function createAdSet(adAccountId, {
     }
   }
 
-  const response = await axios.post(`${GRAPH_BASE_URL}/${cleanAccountId}/adsets`, payload, {
+  const response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/adsets`, payload, {
     params: { access_token: token }
   });
 
@@ -215,7 +280,10 @@ async function createAdCreative(adAccountId, {
   leadGenFormId
 }) {
   const token = getMetaAccessToken();
-  const cleanAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
+  const graphBaseUrl = getGraphBaseUrl();
 
   const linkData = {
     message: primaryText,
@@ -234,12 +302,12 @@ async function createAdCreative(adAccountId, {
 
   // Handle destination specifics
   if (callToActionType === 'WHATSAPP_MESSAGE') {
-    const cleanDigits = (whatsappPhoneNumber || process.env.WHATSAPP_PHONE_NUMBER_ID || '').replace(/[^0-9]/g, '');
+    const cleanDigits = (whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', '')).replace(/[^0-9]/g, '');
     linkData.link = `https://wa.me/${cleanDigits}`;
   } else if (leadGenFormId) {
     linkData.lead_gen_form_id = leadGenFormId;
   } else {
-    linkData.link = websiteUrl || process.env.COMPANY_WEBSITE_URL || 'https://oqulix.com';
+    linkData.link = websiteUrl || envManager.getEnv('COMPANY_WEBSITE_URL', '');
   }
 
   const payload = {
@@ -252,7 +320,7 @@ async function createAdCreative(adAccountId, {
 
   let response;
   try {
-    response = await axios.post(`${GRAPH_BASE_URL}/${cleanAccountId}/adcreatives`, payload, {
+    response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
       params: { access_token: token }
     });
   } catch (err) {
@@ -260,7 +328,7 @@ async function createAdCreative(adAccountId, {
     if (payload.object_story_spec.instagram_actor_id && (err.response?.data?.error?.message?.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
       console.warn('[Meta Ads] instagram_actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
       delete payload.object_story_spec.instagram_actor_id;
-      response = await axios.post(`${GRAPH_BASE_URL}/${cleanAccountId}/adcreatives`, payload, {
+      response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });
     } else {
@@ -281,7 +349,9 @@ async function createAd(adAccountId, {
   status = 'PAUSED'
 }) {
   const token = getMetaAccessToken();
-  const cleanAccountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
 
   const payload = {
     name: name,
@@ -290,7 +360,7 @@ async function createAd(adAccountId, {
     status: status
   };
 
-  const response = await axios.post(`${GRAPH_BASE_URL}/${cleanAccountId}/ads`, payload, {
+  const response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/ads`, payload, {
     params: { access_token: token }
   });
 
@@ -303,12 +373,12 @@ async function createAd(adAccountId, {
 async function getLiveCampaigns(adAccountId) {
   const token = getMetaAccessToken();
   if (!token) return [];
-  const configuredId = adAccountId || process.env.META_AD_ACCOUNT_ID;
+  const configuredId = adAccountId || getConfiguredAdAccountId();
   if (!configuredId) return [];
-  const cleanAccountId = configuredId.startsWith('act_') ? configuredId : `act_${configuredId}`;
+  const cleanAccountId = normalizeAdAccountId(configuredId);
 
   try {
-    const res = await axios.get(`${GRAPH_BASE_URL}/${cleanAccountId}/campaigns`, {
+    const res = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/campaigns`, {
       params: {
         fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,adsets{id,name,daily_budget,status}',
         access_token: token,
@@ -327,15 +397,18 @@ async function getLiveCampaigns(adAccountId) {
  */
 async function updateCampaignStatus(campaignId, status) {
   const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const graphBaseUrl = getGraphBaseUrl();
+
   const response = await axios.post(
-    `${GRAPH_BASE_URL}/${campaignId}`,
+    `${graphBaseUrl}/${campaignId}`,
     { status: status },
     { params: { access_token: token } }
   );
 
   // Also update all child Ad Sets and Ads so Meta actually delivers when resumed
   try {
-    const childrenRes = await axios.get(`${GRAPH_BASE_URL}/${campaignId}`, {
+    const childrenRes = await axios.get(`${graphBaseUrl}/${campaignId}`, {
       params: {
         fields: 'adsets{id},ads{id}',
         access_token: token
@@ -346,10 +419,10 @@ async function updateCampaignStatus(campaignId, status) {
 
     await Promise.all([
       ...adsets.map(as =>
-        axios.post(`${GRAPH_BASE_URL}/${as.id}`, { status }, { params: { access_token: token } }).catch(() => {})
+        axios.post(`${graphBaseUrl}/${as.id}`, { status }, { params: { access_token: token } }).catch(() => {})
       ),
       ...ads.map(ad =>
-        axios.post(`${GRAPH_BASE_URL}/${ad.id}`, { status }, { params: { access_token: token } }).catch(() => {})
+        axios.post(`${graphBaseUrl}/${ad.id}`, { status }, { params: { access_token: token } }).catch(() => {})
       )
     ]);
   } catch (childErr) {
@@ -364,7 +437,9 @@ async function updateCampaignStatus(campaignId, status) {
  */
 async function getCampaignInsights(campaignId, datePreset = 'maximum') {
   const token = getMetaAccessToken();
-  const response = await axios.get(`${GRAPH_BASE_URL}/${campaignId}/insights`, {
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+
+  const response = await axios.get(`${getGraphBaseUrl()}/${campaignId}/insights`, {
     params: {
       fields: 'impressions,reach,spend,clicks,cpc,cpm,actions,cost_per_action_type',
       date_preset: datePreset,
@@ -380,7 +455,9 @@ async function getCampaignInsights(campaignId, datePreset = 'maximum') {
  */
 async function getLeadDetails(leadgenId) {
   const token = getMetaAccessToken();
-  const response = await axios.get(`${GRAPH_BASE_URL}/${leadgenId}`, {
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+
+  const response = await axios.get(`${getGraphBaseUrl()}/${leadgenId}`, {
     params: {
       fields: 'id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,field_data',
       access_token: token
@@ -391,6 +468,12 @@ async function getLeadDetails(leadgenId) {
 }
 
 module.exports = {
+  getGraphApiVersion,
+  getGraphBaseUrl,
+  getMetaAccessToken,
+  getConfiguredAdAccountId,
+  isMetaAdsConfigured,
+  getMetaAdsStatus,
   getAdAccounts,
   getPagesAndInstagramAccounts,
   searchTargeting,

@@ -1,10 +1,24 @@
-require('dotenv').config();
 const axios = require('axios');
 const nodemailer = require('nodemailer');
-const { db } = require('./firebase');
+const envManager = require('../config/env-manager');
+const { db, onFirebaseReinit } = require('./firebase');
 
-const ENV_ALERT_EMAIL = (process.env.ALERT_EMAIL || '').trim();
-const ENV_ALERT_PHONE = (process.env.ALERT_WHATSAPP_NUMBER || '').trim();
+const ALERT_ENV_KEYS = [
+  'ALERT_EMAIL',
+  'ALERT_WHATSAPP_NUMBER',
+  'ALERT_SMTP_USER',
+  'GMAIL_USER',
+  'ALERT_SMTP_PASS',
+  'GMAIL_APP_PASSWORD',
+  'RESEND_API_KEY',
+  'RESEND_FROM',
+  'WHATSAPP_ACCESS_TOKEN',
+  'WHATSAPP_TOKEN',
+  'WHATSAPP_PHONE_NUMBER_ID',
+  'WHATSAPP_PHONE_ID',
+  'META_GRAPH_API_VERSION'
+];
+
 const COOLDOWN_MS = 5 * 60 * 1000; // 5-minute cooldown per unique error key to prevent spam
 
 const recentAlertTimestamps = new Map();
@@ -34,21 +48,47 @@ function maskPhone(phone) {
   return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
 }
 
-let cachedConfig = {
-  email: ENV_ALERT_EMAIL,
-  whatsappNumber: normalizePhone(ENV_ALERT_PHONE),
-  smtpUser: (process.env.ALERT_SMTP_USER || process.env.GMAIL_USER || ENV_ALERT_EMAIL).trim(),
-  smtpPass: (process.env.ALERT_SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, ''),
-  enabled: true
-};
+function buildEnvDefaults() {
+  const email = envManager.getEnv('ALERT_EMAIL', '');
+  const phone = envManager.getEnv('ALERT_WHATSAPP_NUMBER', '');
+  const smtpUser = envManager.getEnv('ALERT_SMTP_USER') || envManager.getEnv('GMAIL_USER') || email;
+  const smtpPass = (envManager.getEnv('ALERT_SMTP_PASS') || envManager.getEnv('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
+  return {
+    email,
+    whatsappNumber: normalizePhone(phone),
+    smtpUser,
+    smtpPass,
+    enabled: true
+  };
+}
+
+let cachedConfig = buildEnvDefaults();
+
+function resetAlertConfig() {
+  firestoreLoaded = false;
+  cachedConfig = buildEnvDefaults();
+}
+
+envManager.onEnvChange((event) => {
+  if (event.hasAny(ALERT_ENV_KEYS) || event.fileExists === false) {
+    resetAlertConfig();
+    console.log('[Alerts] Configuration refreshed from updated .env.');
+  }
+});
+
+onFirebaseReinit(() => {
+  resetAlertConfig();
+  ensureConfigLoaded().catch(() => {});
+});
 
 // Auto-discover business email directly from connected Meta WhatsApp Business Profile when not configured
 async function fetchMetaProfileEmailFallback() {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const token = envManager.getEnv('WHATSAPP_ACCESS_TOKEN') || envManager.getEnv('WHATSAPP_TOKEN');
+  const phoneId = envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID') || envManager.getEnv('WHATSAPP_PHONE_ID');
+  const graphVersion = envManager.getEnv('META_GRAPH_API_VERSION', 'v20.0');
   if (!token || !phoneId) return '';
   try {
-    const res = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+    const res = await axios.get(`https://graph.facebook.com/${graphVersion}/${phoneId}/whatsapp_business_profile`, {
       params: { fields: 'email', access_token: token },
       timeout: 8000
     });
@@ -97,11 +137,12 @@ async function ensureConfigLoaded() {
 ensureConfigLoaded().catch(() => {});
 
 function getAlertConfigSafe() {
+  envManager.syncEnvIfChanged();
   return {
     email: cachedConfig.email,
     whatsappNumber: cachedConfig.whatsappNumber,
     smtpUser: cachedConfig.smtpUser,
-    hasSmtpPass: Boolean(cachedConfig.smtpPass || process.env.RESEND_API_KEY),
+    hasSmtpPass: Boolean(cachedConfig.smtpPass || envManager.getEnv('RESEND_API_KEY')),
     enabled: cachedConfig.enabled,
     maskedEmail: maskEmail(cachedConfig.email),
     maskedPhone: maskPhone(cachedConfig.whatsappNumber)
@@ -168,19 +209,20 @@ async function deliverEmail({ to, subject, text, html }) {
   }
 
   // Option A: Resend API if RESEND_API_KEY is set
-  if (process.env.RESEND_API_KEY) {
+  const resendApiKey = envManager.getEnv('RESEND_API_KEY');
+  if (resendApiKey) {
     try {
       await axios.post(
         'https://api.resend.com/emails',
         {
-          from: process.env.RESEND_FROM || 'CRM Alerts <onboarding@resend.dev>',
+          from: envManager.getEnv('RESEND_FROM', 'CRM Alerts <onboarding@resend.dev>'),
           to: [to],
           subject,
           html
         },
         {
           headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            Authorization: `Bearer ${resendApiKey}`,
             'Content-Type': 'application/json'
           },
           timeout: 10000
@@ -228,20 +270,21 @@ async function deliverEmail({ to, subject, text, html }) {
 }
 
 async function deliverWhatsAppText(targetPhone, bodyText) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const WHATSAPP_TOKEN = envManager.getEnv('WHATSAPP_ACCESS_TOKEN') || envManager.getEnv('WHATSAPP_TOKEN');
+  const WHATSAPP_PHONE_ID = envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID') || envManager.getEnv('WHATSAPP_PHONE_ID');
+  const graphVersion = envManager.getEnv('META_GRAPH_API_VERSION', 'v20.0');
   const cleanPhone = normalizePhone(targetPhone);
 
   if (!cleanPhone) {
     return { sent: false, reason: 'No owner WhatsApp number configured in Settings -> Alerts' };
   }
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    return { sent: false, reason: 'WhatsApp API credentials missing' };
+    return { sent: false, reason: 'WhatsApp API credentials missing in .env' };
   }
 
   try {
     const res = await axios.post(
-      `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+      `https://graph.facebook.com/${graphVersion}/${WHATSAPP_PHONE_ID}/messages`,
       {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',

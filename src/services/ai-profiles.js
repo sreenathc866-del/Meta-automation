@@ -1,14 +1,14 @@
 const fs = require('fs');
 const path = require('path');
-const { db } = require('./firebase');
+const { db, onFirebaseReinit } = require('./firebase');
 
 const PROFILES_DIR = path.join(__dirname, '../../data/ai_profiles');
 const ACTIVE_FILE = path.join(PROFILES_DIR, '_active.json');
 
 let cachedActiveProfileId = undefined;
 
-// Sync active profile from Firestore on startup so Render redeploys never reset it
-(async function syncActiveFromFirestore() {
+// Sync active profile from Firestore on startup & whenever Firebase reconnects
+async function syncActiveFromFirestore() {
   try {
     const doc = await db.collection('ai_settings').doc('active').get();
     if (doc.exists && doc.data().activeProfileId !== undefined) {
@@ -23,7 +23,14 @@ let cachedActiveProfileId = undefined;
   } catch (err) {
     console.warn('[AI Profiles] Firestore sync skipped:', err.message);
   }
-})();
+}
+
+syncActiveFromFirestore();
+
+onFirebaseReinit(() => {
+  cachedActiveProfileId = undefined;
+  syncActiveFromFirestore();
+});
 
 const DEFAULT_AUTORICKSHAW_INSTRUCTIONS = `You are a top-tier, real human sales consultant chatting on WhatsApp for Street Talks (StreetTalks Kochi).
 YOU ARE NOT A BOT, NOT AN AI, AND NOT A SCRIPT. TALK EXACTLY LIKE A SHARP, POLITE, AND CARING LOCAL HUMAN BUSINESS CONSULTANT.

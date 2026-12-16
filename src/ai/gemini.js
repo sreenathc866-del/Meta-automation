@@ -1,10 +1,6 @@
-require('dotenv').config();
-const { GoogleGenAI } = require('@google/genai');
+const { getGeminiClient, getGeminiModel } = require('./gemini-client');
 const { getActiveProfile } = require('../services/ai-profiles');
 const { sendSystemAlert } = require('../services/alert-notifier');
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 /**
  * Generates an answer using the Gemini API, grounded in the active AI training profile.
@@ -30,8 +26,9 @@ async function generateOqulixAnswer(question, context, conversationHistory = [])
     // Add current question
     contents.push({ role: 'user', parts: [{ text: question }] });
 
+    const ai = getGeminiClient();
     const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+      model: getGeminiModel(),
       contents: contents,
       config: {
         systemInstruction: systemInstruction,

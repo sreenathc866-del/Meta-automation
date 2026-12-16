@@ -1,12 +1,7 @@
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { GoogleGenAI } = require('@google/genai');
+const { getGeminiClient, getEmbeddingModel } = require('../ai/gemini-client');
 const { db } = require('../services/firebase');
-
-// Initialize Gemini client
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || 'gemini-embedding-2';
 
 async function ingestKnowledge() {
   console.log('Starting ingestion into Firebase Firestore...');
@@ -53,8 +48,9 @@ async function ingestKnowledge() {
       }
 
       // Generate embedding
+      const ai = getGeminiClient();
       const response = await ai.models.embedContent({
-        model: EMBEDDING_MODEL,
+        model: getEmbeddingModel(),
         contents: chunkContent,
       });
       

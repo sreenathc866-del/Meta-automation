@@ -1,5 +1,5 @@
-require('dotenv').config();
 const axios = require('axios');
+const envManager = require('../config/env-manager');
 
 /**
  * Converts text to speech using ElevenLabs API.
@@ -8,8 +8,9 @@ const axios = require('axios');
  * @returns {Promise<Buffer>} - The generated audio buffer.
  */
 async function textToSpeech(text) {
-  if (!process.env.ELEVENLABS_API_KEY) {
-    throw new Error('ELEVENLABS_API_KEY is missing from environment variables.');
+  const apiKey = envManager.getEnv('ELEVENLABS_API_KEY');
+  if (!apiKey) {
+    throw new Error('ELEVENLABS_API_KEY is missing from .env.');
   }
   
   if (!text || text.trim() === '') {
@@ -17,7 +18,7 @@ async function textToSpeech(text) {
   }
 
   // Default to Rachel if no voice ID is provided
-  const voiceId = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM'; 
+  const voiceId = envManager.getEnv('ELEVENLABS_VOICE_ID', '21m00Tcm4TlvDq8ikWAM'); 
 
   try {
     const response = await axios.post(
@@ -32,7 +33,7 @@ async function textToSpeech(text) {
       },
       {
         headers: {
-          'xi-api-key': process.env.ELEVENLABS_API_KEY,
+          'xi-api-key': apiKey,
           'Content-Type': 'application/json'
         },
         responseType: 'arraybuffer'

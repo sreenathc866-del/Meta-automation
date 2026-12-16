@@ -3,7 +3,45 @@ const { searchOqulixKnowledge } = require('../rag/search');
 const { generateWhatsAppResponse } = require('../ai/whatsapp-gemini');
 const { getActiveProfile } = require('./ai-profiles');
 const { sendSystemAlert } = require('./alert-notifier');
+const envManager = require('../config/env-manager');
 const axios = require('axios');
+
+const WHATSAPP_ENV_KEYS = [
+  'WHATSAPP_ACCESS_TOKEN',
+  'WHATSAPP_TOKEN',
+  'WHATSAPP_PHONE_NUMBER_ID',
+  'WHATSAPP_PHONE_ID',
+  'WHATSAPP_BUSINESS_ACCOUNT_ID',
+  'WHATSAPP_VERIFY_TOKEN',
+  'META_GRAPH_API_VERSION',
+  'BASE_URL',
+  'RENDER_EXTERNAL_URL'
+];
+
+let detectedBaseUrl = '';
+
+function setDetectedBaseUrl(url) {
+  if (url && typeof url === 'string') {
+    detectedBaseUrl = url.replace(/\/+$/, '');
+  }
+}
+
+function getWhatsAppConfig() {
+  const token = envManager.getEnv('WHATSAPP_ACCESS_TOKEN') || envManager.getEnv('WHATSAPP_TOKEN');
+  const phoneId = envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID') || envManager.getEnv('WHATSAPP_PHONE_ID');
+  const businessAccountId = envManager.getEnv('WHATSAPP_BUSINESS_ACCOUNT_ID');
+  const graphVersion = envManager.getEnv('META_GRAPH_API_VERSION', 'v20.0');
+  const verifyToken = envManager.getEnv('WHATSAPP_VERIFY_TOKEN') || envManager.getEnv('META_WEBHOOK_VERIFY_TOKEN');
+  return {
+    token,
+    phoneId,
+    businessAccountId,
+    graphVersion,
+    graphBaseUrl: `https://graph.facebook.com/${graphVersion}`,
+    configured: Boolean(token && phoneId),
+    webhookVerifyConfigured: Boolean(verifyToken)
+  };
+}
 
 // In-memory set to guarantee photos are ONLY sent ONCE per phone number across the session
 const photosSentNumbers = new Set();
@@ -17,27 +55,36 @@ const SPAM_THRESHOLD = 10;
 const recentGreetingStateByPhone = new Map();
 const GREETING_COOLDOWN_MS = 15 * 60 * 1000;
 
-// You can use axios to send messages back to WhatsApp API
-// const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
-// const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_ID;
+envManager.onEnvChange((event) => {
+  if (event.hasAny(WHATSAPP_ENV_KEYS) || event.fileExists === false) {
+    photosSentNumbers.clear();
+    incomingTimestampsByPhone.clear();
+    recentGreetingStateByPhone.clear();
+    const cfg = getWhatsAppConfig();
+    if (cfg.configured) {
+      console.log(`[WhatsApp] Configuration updated from .env -> phoneId=${cfg.phoneId}, version=${cfg.graphVersion}`);
+    } else {
+      console.warn('[WhatsApp] Credentials removed/cleared from .env -> WhatsApp Cloud API disconnected.');
+    }
+  }
+});
 
 /**
  * Sends a message back to the customer via WhatsApp Cloud API
  */
 async function sendWhatsAppMessage(to, text) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
   console.log(`[WhatsApp] Sending message to ${to}: "${text}"`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_TOKEN or WHATSAPP_PHONE_ID missing in .env. Add them to send live outbound messages to WhatsApp customers.');
-    return;
+    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env. Add them to send live outbound messages to WhatsApp customers.');
+    return null;
   }
 
   try {
     const response = await axios.post(
-      `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+      `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
       {
         messaging_product: "whatsapp",
         recipient_type: "individual",
@@ -73,14 +120,13 @@ async function sendWhatsAppMessage(to, text) {
  * type can be 'image', 'video', 'audio', 'document'
  */
 async function sendWhatsAppMedia(to, type, mediaUrl) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
   console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl}`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_TOKEN or WHATSAPP_PHONE_ID missing.');
-    return;
+    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env.');
+    return null;
   }
 
   try {
@@ -93,7 +139,7 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
     payload[type] = { link: mediaUrl };
 
     const response = await axios.post(
-      `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+      `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
       payload,
       {
         headers: {
@@ -122,14 +168,13 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
  * Recalls (deletes for everyone) a message sent by the business.
  */
 async function recallWhatsAppMessage(wamid) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID || !wamid) return false;
 
   try {
     console.log(`[WhatsApp] Recalling message ID: ${wamid}`);
     await axios.post(
-      `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+      `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
       {
         messaging_product: "whatsapp",
         status: "inactive",
@@ -154,13 +199,12 @@ async function recallWhatsAppMessage(wamid) {
  * Sends a read receipt (blue ticks) back to WhatsApp Cloud API
  */
 async function markMessageAsRead(messageId) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-  const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+  const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID || !messageId) return;
 
   try {
     await axios.post(
-      `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+      `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
       {
         messaging_product: "whatsapp",
         status: "read",
@@ -182,9 +226,13 @@ async function markMessageAsRead(messageId) {
  * Download WhatsApp Media and upload to Firebase Storage
  */
 async function downloadWhatsAppMedia(mediaId) {
-  const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
+  const { token: WHATSAPP_TOKEN, graphBaseUrl } = getWhatsAppConfig();
+  if (!WHATSAPP_TOKEN) {
+    console.warn('[WhatsApp] Cannot download media: WHATSAPP_ACCESS_TOKEN missing in .env.');
+    return null;
+  }
   try {
-    const res = await axios.get(`https://graph.facebook.com/v20.0/${mediaId}`, {
+    const res = await axios.get(`${graphBaseUrl}/${mediaId}`, {
       headers: { 'Authorization': `Bearer ${WHATSAPP_TOKEN}` }
     });
     const mediaUrl = res.data.url;
@@ -586,16 +634,20 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     }
 
     try {
-      const baseUrl = process.env.RENDER_EXTERNAL_URL || process.env.BASE_URL || 'https://meta-automation-9mr8.onrender.com';
+      const baseUrl = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl;
       let sampleImages = [];
       if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
-        sampleImages = activeProfile.sampleImages.map(img => img.startsWith('http') ? img : `${baseUrl}${img}`);
-      } else if (activeProfile.id === 'autorickshaw_ads') {
+        sampleImages = activeProfile.sampleImages
+          .map(img => img.startsWith('http') ? img : (baseUrl ? `${baseUrl}${img}` : ''))
+          .filter(Boolean);
+      } else if (activeProfile.id === 'autorickshaw_ads' && baseUrl) {
         sampleImages = [
           `${baseUrl}/images/autoads_screen_live.jpg`,
           `${baseUrl}/images/autoads_pricing_proposal.jpg`,
           `${baseUrl}/images/autoads_malayalam_offer.jpg`
         ];
+      } else if (!baseUrl) {
+        console.warn('[WhatsApp] Skipping relative sample photos: set BASE_URL in .env to enable public image links.');
       }
 
       if (sampleImages.length > 0) {
@@ -685,5 +737,7 @@ module.exports = {
   processIncomingWhatsApp,
   sendWhatsAppMessage,
   sendWhatsAppMedia,
-  recallWhatsAppMessage
+  recallWhatsAppMessage,
+  getWhatsAppConfig,
+  setDetectedBaseUrl
 };

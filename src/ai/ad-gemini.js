@@ -1,8 +1,4 @@
-require('dotenv').config();
-const { GoogleGenAI } = require('@google/genai');
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const { getGeminiClient, getGeminiModel } = require('./gemini-client');
 
 /**
  * Generates compelling advertising copies and creative suggestions for Meta Ads.
@@ -54,8 +50,9 @@ Return an object matching this JSON structure:
   }
 }`;
 
+    const ai = getGeminiClient();
     const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+      model: getGeminiModel(),
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: {
         temperature: 0.7,

@@ -1,7 +1,6 @@
-require('dotenv').config();
 const axios = require('axios');
 const FormData = require('form-data');
-const stream = require('stream');
+const envManager = require('../config/env-manager');
 
 /**
  * Transcribes audio using ElevenLabs STT API.
@@ -11,8 +10,9 @@ const stream = require('stream');
  * @returns {Promise<{text: string}>} - The transcribed text.
  */
 async function transcribeAudio(audioBuffer, fileName = 'audio.mp3') {
-  if (!process.env.ELEVENLABS_API_KEY) {
-    throw new Error('ELEVENLABS_API_KEY is missing from environment variables.');
+  const apiKey = envManager.getEnv('ELEVENLABS_API_KEY');
+  if (!apiKey) {
+    throw new Error('ELEVENLABS_API_KEY is missing from .env.');
   }
 
   if (!audioBuffer) {
@@ -37,7 +37,7 @@ async function transcribeAudio(audioBuffer, fileName = 'audio.mp3') {
       {
         headers: {
           ...formData.getHeaders(),
-          'xi-api-key': process.env.ELEVENLABS_API_KEY
+          'xi-api-key': apiKey
         }
       }
     );

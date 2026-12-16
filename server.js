@@ -1,4 +1,5 @@
-require('dotenv').config();
+const envManager = require('./src/config/env-manager');
+envManager.startEnvWatcher();
 const express = require('express');
 const multer = require('multer');
 const fs = require('fs');
@@ -8,8 +9,9 @@ const WebSocket = require('ws');
 const { URL } = require('url');
 const { transcribeAudio } = require('./src/services/elevenlabs-stt');
 const { processUserAudio, processUserText } = require('./src/services/voice-pipeline');
-const { processIncomingWhatsApp } = require('./src/services/whatsapp-handler');
-const { db, bucket } = require('./src/services/firebase');
+const { processIncomingWhatsApp, getWhatsAppConfig, setDetectedBaseUrl } = require('./src/services/whatsapp-handler');
+const { db, bucket, getFirebaseStatus, onFirebaseReinit, reinitializeFirebase } = require('./src/services/firebase');
+const { getGeminiStatus } = require('./src/ai/gemini-client');
 const axios = require('axios');
 const crypto = require('crypto');
 const alertNotifier = require('./src/services/alert-notifier');
@@ -20,7 +22,11 @@ const alertNotifier = require('./src/services/alert-notifier');
 // Default Salt and Hash for initial setup (PIN: 392004)
 const DEFAULT_SALT = '721e77d957cae48bb0c3186d8e3cd5b4';
 const DEFAULT_HASH = '334c8471a012972fe8753e3ee1ec38db64fedfb2309587c88807c632731735a8';
-const JWT_SECRET = process.env.JWT_SECRET || 'street_talks_jwt_super_secret_key_884920';
+const EPHEMERAL_FALLBACK_JWT_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getJwtSecret() {
+  return envManager.getEnv('JWT_SECRET') || EPHEMERAL_FALLBACK_JWT_SECRET;
+}
 
 let dynamicPinSalt = null;
 let dynamicPinHash = null;
@@ -45,12 +51,33 @@ async function ensurePinLoaded() {
 }
 ensurePinLoaded().catch(() => {});
 
+onFirebaseReinit(() => {
+  pinLoadedFromDb = false;
+  dynamicPinSalt = null;
+  dynamicPinHash = null;
+  activePinResetOtp = null;
+  ensurePinLoaded().catch(() => {});
+});
+
+envManager.onEnvChange((event) => {
+  if (event.hasAny(['ADMIN_PIN_SALT', 'ADMIN_PIN_HASH']) || event.fileExists === false) {
+    dynamicPinSalt = null;
+    dynamicPinHash = null;
+    pinLoadedFromDb = true; // Respect direct .env PIN update immediately
+    console.log('[Security] Admin PIN credentials refreshed from .env.');
+  }
+  if (event.hasAny(['JWT_SECRET']) || event.fileExists === false) {
+    activePinResetOtp = null;
+    console.log('[Security] JWT_SECRET updated from .env -> previous sessions invalidated.');
+  }
+});
+
 function getPinSalt() {
-  return dynamicPinSalt || process.env.ADMIN_PIN_SALT || DEFAULT_SALT;
+  return dynamicPinSalt || envManager.getEnv('ADMIN_PIN_SALT') || DEFAULT_SALT;
 }
 
 function getExpectedHash() {
-  return (dynamicPinHash || process.env.ADMIN_PIN_HASH || DEFAULT_HASH).toLowerCase().trim();
+  return (dynamicPinHash || envManager.getEnv('ADMIN_PIN_HASH') || DEFAULT_HASH).toLowerCase().trim();
 }
 
 function hashPin(pin, salt) {
@@ -87,7 +114,7 @@ let activePinResetOtp = null; // { otpHash, expiresAt, attempts, requestedAt }
 const otpRequestCooldowns = new Map();
 
 function hashOtp(otp) {
-  return crypto.createHash('sha256').update(`${String(otp).trim()}:${JWT_SECRET}`).digest('hex');
+  return crypto.createHash('sha256').update(`${String(otp).trim()}:${getJwtSecret()}`).digest('hex');
 }
 
 // In-Memory Brute-Force Rate Limiter (Lockout after 5 wrong attempts for 15 minutes)
@@ -125,7 +152,7 @@ function clearFailedAttempts(ip) {
 function createSessionToken() {
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days session
   const payload = `admin:${expiresAt}`;
-  const signature = crypto.createHmac('sha256', JWT_SECRET).update(payload).digest('hex');
+  const signature = crypto.createHmac('sha256', getJwtSecret()).update(payload).digest('hex');
   return `${Buffer.from(payload).toString('base64')}.${signature}`;
 }
 
@@ -137,7 +164,7 @@ function verifySessionToken(token) {
   try {
     const payload = Buffer.from(parts[0], 'base64').toString('utf8');
     const signature = parts[1];
-    const expectedSig = crypto.createHmac('sha256', JWT_SECRET).update(payload).digest('hex');
+    const expectedSig = crypto.createHmac('sha256', getJwtSecret()).update(payload).digest('hex');
     
     // Constant-time comparison to prevent timing attacks
     if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
@@ -204,6 +231,16 @@ const wssBrowser = new WebSocket.Server({ noServer: true });
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true })); // Plivo sends webhook data as URL encoded form data
+
+// Keep .env synced on every request and detect public base URL dynamically (no hardcoded domain)
+app.use((req, res, next) => {
+  envManager.syncEnvIfChanged();
+  const host = req.get('host');
+  if (host && !/^localhost(?::|$)|^127\.0\.0\.1(?::|$)/i.test(host)) {
+    setDetectedBaseUrl(`${req.protocol}://${host}`);
+  }
+  next();
+});
 
 // Lightweight keep-alive health check endpoint for cron-job.org / Uptime monitors
 app.get('/health', (req, res) => {
@@ -298,7 +335,8 @@ wssBrowser.on('connection', (ws) => {
 // ============================================
 
 const adsRouter = require('./src/routes/ads');
-const { getLeadDetails } = require('./src/services/meta-ads');
+const metaAdsService = require('./src/services/meta-ads');
+const { getLeadDetails } = metaAdsService;
 
 // Mount Meta Ads Integration API
 app.use('/api/ads', adsRouter);
@@ -337,7 +375,12 @@ app.get('/terms', (req, res) => {
 
 // 1. Webhook Verification (Meta WhatsApp & Leads requirement)
 function verifyWebhook(req, res) {
-  const verify_token = process.env.WHATSAPP_VERIFY_TOKEN || process.env.META_WEBHOOK_VERIFY_TOKEN || 'oqulix_secure_token';
+  const verify_token = envManager.getEnv('WHATSAPP_VERIFY_TOKEN') || envManager.getEnv('META_WEBHOOK_VERIFY_TOKEN');
+
+  if (!verify_token) {
+    console.warn('[Meta Webhook] Verification rejected: WHATSAPP_VERIFY_TOKEN / META_WEBHOOK_VERIFY_TOKEN not configured in .env.');
+    return res.sendStatus(403);
+  }
 
   let mode = req.query["hub.mode"];
   let token = req.query["hub.verify_token"];
@@ -348,7 +391,7 @@ function verifyWebhook(req, res) {
       console.log("[Meta Webhook] Webhook verified!");
       res.status(200).send(challenge);
     } else {
-      console.warn(`[Meta Webhook] Token mismatch. Expected: ${verify_token}, Got: ${token}`);
+      console.warn('[Meta Webhook] Token mismatch.');
       res.sendStatus(403);
     }
   } else {
@@ -361,7 +404,10 @@ app.get('/api/whatsapp/webhook', verifyWebhook);
 
 // Also alias /api/meta/webhook for Facebook Page / Leadgen subscriptions
 app.get('/api/meta/webhook', (req, res) => {
-  const verify_token = process.env.WHATSAPP_VERIFY_TOKEN || process.env.META_WEBHOOK_VERIFY_TOKEN || 'oqulix_secure_token';
+  const verify_token = envManager.getEnv('WHATSAPP_VERIFY_TOKEN') || envManager.getEnv('META_WEBHOOK_VERIFY_TOKEN');
+  if (!verify_token) {
+    return res.sendStatus(403);
+  }
   if (req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verify_token) {
     return res.status(200).send(req.query["hub.challenge"]);
   }
@@ -900,8 +946,10 @@ app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) =>
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
-    const WHATSAPP_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-    const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
+    if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in .env.' });
+    }
     
     let mediaId = null;
 
@@ -916,7 +964,7 @@ app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) =>
 
       try {
         const mediaRes = await axios.post(
-          `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/media`,
+          `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/media`,
           form,
           { headers: { ...form.getHeaders(), Authorization: `Bearer ${WHATSAPP_TOKEN}` } }
         );
@@ -974,7 +1022,7 @@ app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) =>
         }
         
         const response = await axios.post(
-          `https://graph.facebook.com/v20.0/${WHATSAPP_PHONE_ID}/messages`,
+          `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
           payload,
           { headers: { 'Authorization': `Bearer ${WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' } }
         );
@@ -1258,19 +1306,18 @@ app.delete('/api/admin/ai-profiles/:id', (req, res) => {
 
 app.get('/api/admin/meta-profile', async (req, res) => {
   try {
-    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    const { token, phoneId, graphBaseUrl } = getWhatsAppConfig();
     if (!token || !phoneId) {
-      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in server configuration.' });
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in .env.' });
     }
     const [profileRes, phoneRes] = await Promise.all([
-      axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+      axios.get(`${graphBaseUrl}/${phoneId}/whatsapp_business_profile`, {
         params: {
           fields: 'about,address,description,email,profile_picture_url,websites,vertical',
           access_token: token
         }
       }),
-      axios.get(`https://graph.facebook.com/v20.0/${phoneId}`, {
+      axios.get(`${graphBaseUrl}/${phoneId}`, {
         params: {
           fields: 'verified_name,display_phone_number,quality_rating,status',
           access_token: token
@@ -1294,10 +1341,9 @@ app.get('/api/admin/meta-profile', async (req, res) => {
 
 app.post('/api/admin/meta-profile', async (req, res) => {
   try {
-    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    const { token, phoneId, graphBaseUrl } = getWhatsAppConfig();
     if (!token || !phoneId) {
-      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in server configuration.' });
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in .env.' });
     }
 
     const { about, address, description, email, vertical, websites } = req.body;
@@ -1317,7 +1363,7 @@ app.post('/api/admin/meta-profile', async (req, res) => {
     }
 
     const metaRes = await axios.post(
-      `https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`,
+      `${graphBaseUrl}/${phoneId}/whatsapp_business_profile`,
       payload,
       {
         headers: {
@@ -1330,7 +1376,7 @@ app.post('/api/admin/meta-profile', async (req, res) => {
     // Re-fetch live profile from Meta to confirm saved values
     let updatedProfile = null;
     try {
-      const checkRes = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+      const checkRes = await axios.get(`${graphBaseUrl}/${phoneId}/whatsapp_business_profile`, {
         params: {
           fields: 'about,address,description,email,profile_picture_url,websites,vertical',
           access_token: token
@@ -1355,10 +1401,9 @@ app.post('/api/admin/meta-profile', async (req, res) => {
 // Upload new WhatsApp Business Profile Picture directly to Meta via Resumable Upload API
 app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, res) => {
   try {
-    const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_TOKEN;
-    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_ID;
+    const { token, phoneId, graphBaseUrl } = getWhatsAppConfig();
     if (!token || !phoneId) {
-      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing.' });
+      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in .env.' });
     }
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: 'Please select a JPEG or PNG image file.' });
@@ -1366,7 +1411,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
     const mimeType = req.file.mimetype === 'image/png' ? 'image/png' : 'image/jpeg';
 
     // Step 1: Discover Meta App ID for this token
-    const appRes = await axios.get('https://graph.facebook.com/v20.0/app', {
+    const appRes = await axios.get(`${graphBaseUrl}/app`, {
       params: { access_token: token }
     });
     const appId = appRes.data?.id;
@@ -1374,7 +1419,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
 
     // Step 2: Start Resumable Upload session
     const sessionRes = await axios.post(
-      `https://graph.facebook.com/v20.0/${appId}/uploads`,
+      `${graphBaseUrl}/${appId}/uploads`,
       null,
       {
         params: {
@@ -1389,7 +1434,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
 
     // Step 3: Upload image binary bytes to get profile_picture_handle
     const uploadRes = await axios.post(
-      `https://graph.facebook.com/v20.0/${uploadSessionId}`,
+      `${graphBaseUrl}/${uploadSessionId}`,
       req.file.buffer,
       {
         headers: {
@@ -1405,7 +1450,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
 
     // Step 4: Apply handle to WhatsApp Business Profile on Meta
     await axios.post(
-      `https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`,
+      `${graphBaseUrl}/${phoneId}/whatsapp_business_profile`,
       {
         messaging_product: 'whatsapp',
         profile_picture_handle: handle
@@ -1419,7 +1464,7 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
     );
 
     // Re-fetch new profile picture URL from Meta
-    const checkRes = await axios.get(`https://graph.facebook.com/v20.0/${phoneId}/whatsapp_business_profile`, {
+    const checkRes = await axios.get(`${graphBaseUrl}/${phoneId}/whatsapp_business_profile`, {
       params: { fields: 'profile_picture_url', access_token: token }
     });
     const newUrl = checkRes.data?.data?.[0]?.profile_picture_url || '';
@@ -1435,6 +1480,50 @@ app.post('/api/admin/meta-profile/photo', upload.single('photo'), async (req, re
     }).catch(() => {});
     res.status(500).json({ error: msg });
   }
+});
+
+// ============================================
+// Live .env Connection Status & Manual Reload API (Never exposes raw API keys)
+// ============================================
+function buildConnectionsStatus() {
+  const wa = getWhatsAppConfig();
+  return {
+    envFile: {
+      exists: envManager.hasEnvFile(),
+      lastLoadedAt: envManager.getLastLoadedAt()
+    },
+    firebase: getFirebaseStatus(),
+    gemini: getGeminiStatus(),
+    whatsapp: {
+      configured: wa.configured,
+      phoneNumberId: wa.phoneId || null,
+      businessAccountId: wa.businessAccountId || null,
+      graphApiVersion: wa.graphVersion,
+      webhookVerifyConfigured: wa.webhookVerifyConfigured
+    },
+    metaAds: metaAdsService.getMetaAdsStatus(),
+    elevenLabs: {
+      configured: Boolean(envManager.getEnv('ELEVENLABS_API_KEY'))
+    },
+    fishAudio: {
+      configured: Boolean(envManager.getEnv('FISH_AUDIO_API_KEY') && envManager.getEnv('FISH_AUDIO_VOICE_ID'))
+    }
+  };
+}
+
+app.get('/api/admin/connections/status', (req, res) => {
+  envManager.syncEnvIfChanged();
+  res.json({ success: true, connections: buildConnectionsStatus() });
+});
+
+app.post('/api/admin/connections/reload', (req, res) => {
+  const diff = envManager.reloadEnv();
+  reinitializeFirebase();
+  res.json({
+    success: true,
+    diff,
+    connections: buildConnectionsStatus()
+  });
 });
 
 // ============================================

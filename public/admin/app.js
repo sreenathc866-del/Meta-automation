@@ -1749,6 +1749,14 @@ function hideAdsPanel() {
 }
 
 async function fetchConnectedAccounts() {
+    const adAccountEl = document.getElementById('connected-ad-account');
+    const pageEl = document.getElementById('connected-page');
+    const igEl = document.getElementById('connected-instagram');
+    const waBadge = document.getElementById('whatsapp-status-badge');
+    const topUpBtn = document.getElementById('top-up-billing-btn');
+    const balanceEl = document.getElementById('metric-account-balance');
+    const spendEl = document.getElementById('metric-total-spend');
+
     try {
         const res = await fetch('/api/ads/accounts');
         const data = await res.json();
@@ -1759,20 +1767,21 @@ async function fetchConnectedAccounts() {
             // Update UI bar
             if (connectedAdAccounts.length > 0) {
                 const acc = connectedAdAccounts[0];
-                document.getElementById('connected-ad-account').innerText = `${acc.name} (${acc.account_id})`;
+                if (adAccountEl) adAccountEl.innerText = `${acc.name} (${acc.account_id})`;
                 if (acc.min_daily_budget) {
                     applyMetaMinBudget(acc.min_daily_budget);
                 }
 
-                // Dynamically update Top Up link to direct ad account billing hub
-                const topUpBtn = document.getElementById('top-up-billing-btn');
+                // Dynamically update Top Up link ONLY from live connected ad account data
                 if (topUpBtn && acc.account_id) {
-                    const bizId = acc.business?.id || '237173455626416';
-                    topUpBtn.href = `https://business.facebook.com/latest/billing_hub/accounts?business_id=${bizId}&payment_account_id=${acc.account_id}&asset_id=${acc.account_id}`;
+                    const bizParam = acc.business?.id ? `business_id=${encodeURIComponent(acc.business.id)}&` : '';
+                    topUpBtn.href = `https://business.facebook.com/latest/billing_hub/accounts?${bizParam}payment_account_id=${encodeURIComponent(acc.account_id)}&asset_id=${encodeURIComponent(acc.account_id)}`;
+                    topUpBtn.style.display = 'inline';
+                } else if (topUpBtn) {
+                    topUpBtn.style.display = 'none';
                 }
 
                 // Render Available Balance & Total Spend from Meta Account
-                const balanceEl = document.getElementById('metric-account-balance');
                 if (balanceEl) {
                     const currency = acc.currency === 'INR' ? '₹' : (acc.currency === 'USD' ? '$' : `${acc.currency} `);
                     
@@ -1799,51 +1808,75 @@ async function fetchConnectedAccounts() {
 
                     if (acc.amount_spent !== undefined && acc.amount_spent !== null) {
                         const spentNum = (parseFloat(acc.amount_spent) / 100).toFixed(2);
-                        const spendEl = document.getElementById('metric-total-spend');
                         if (spendEl) spendEl.innerText = `${currency}${spentNum}`;
                     }
                 }
             } else {
-                document.getElementById('connected-ad-account').innerText = 'Primary Company Account Connected';
+                if (adAccountEl) adAccountEl.innerText = 'Not Connected (Set META_ADS_ACCESS_TOKEN in .env)';
+                if (topUpBtn) topUpBtn.style.display = 'none';
+                if (balanceEl) balanceEl.innerText = '—';
+                if (spendEl) spendEl.innerText = '—';
             }
 
             if (connectedPages.length > 0) {
                 const p = connectedPages[0];
-                document.getElementById('connected-page').innerText = p.name;
+                if (pageEl) pageEl.innerText = p.name;
                 const previewPageName = document.querySelector('#preview-image-box')?.parentElement?.querySelector('div[style*="font-weight: 600"]');
                 if (previewPageName) previewPageName.innerText = p.name;
 
                 if (p.instagram_business_account) {
-                    document.getElementById('connected-instagram').innerText = `@${p.instagram_business_account.username || 'Connected'}`;
+                    if (igEl) igEl.innerText = `@${p.instagram_business_account.username || 'Connected'}`;
                 } else {
-                    document.getElementById('connected-instagram').innerText = 'Linked via Page';
+                    if (igEl) igEl.innerText = 'Linked via Page';
                 }
             } else {
-                document.getElementById('connected-page').innerText = 'Not Linked Yet';
-                document.getElementById('connected-instagram').innerText = 'Not Linked Yet';
+                if (pageEl) pageEl.innerText = 'Not Connected';
+                if (igEl) igEl.innerText = 'Not Connected';
             }
 
-            // WhatsApp status check based on whether env has phone number
-            const waBadge = document.getElementById('whatsapp-status-badge');
+            // WhatsApp status check based on live .env credentials
             if (waBadge) {
                 if (data.whatsappConnected) {
                     waBadge.innerText = 'WhatsApp Connected: Active';
                     waBadge.style.background = '#dcfce7';
                     waBadge.style.color = '#15803d';
+                    waBadge.style.borderColor = '#86efac';
                 } else {
-                    waBadge.innerText = 'WhatsApp: Not Configured in .env';
+                    waBadge.innerText = 'WhatsApp: Disconnected (.env)';
                     waBadge.style.background = '#fee2e2';
                     waBadge.style.color = '#b91c1c';
+                    waBadge.style.borderColor = '#fca5a5';
                 }
             }
             populateWhatsAppNumbers();
         } else {
-            document.getElementById('connected-ad-account').innerText = 'Connected';
-            document.getElementById('connected-page').innerText = 'Not Linked Yet';
-            document.getElementById('connected-instagram').innerText = 'Not Linked Yet';
+            connectedAdAccounts = [];
+            connectedPages = [];
+            if (adAccountEl) adAccountEl.innerText = 'Not Connected (.env)';
+            if (pageEl) pageEl.innerText = 'Not Connected';
+            if (igEl) igEl.innerText = 'Not Connected';
+            if (topUpBtn) topUpBtn.style.display = 'none';
+            if (waBadge) {
+                waBadge.innerText = 'WhatsApp: Disconnected (.env)';
+                waBadge.style.background = '#fee2e2';
+                waBadge.style.color = '#b91c1c';
+                waBadge.style.borderColor = '#fca5a5';
+            }
         }
     } catch (err) {
         console.warn('Could not fetch accounts:', err);
+        connectedAdAccounts = [];
+        connectedPages = [];
+        if (adAccountEl) adAccountEl.innerText = 'Not Connected (.env)';
+        if (pageEl) pageEl.innerText = 'Not Connected';
+        if (igEl) igEl.innerText = 'Not Connected';
+        if (topUpBtn) topUpBtn.style.display = 'none';
+        if (waBadge) {
+            waBadge.innerText = 'WhatsApp: Unavailable';
+            waBadge.style.background = '#fee2e2';
+            waBadge.style.color = '#b91c1c';
+            waBadge.style.borderColor = '#fca5a5';
+        }
     }
 }
 
