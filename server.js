@@ -19,9 +19,9 @@ const alertNotifier = require('./src/services/alert-notifier');
 // ============================================
 // One-Way Cryptographic PIN Authentication (with Firebase Persistence & OTP Reset)
 // ============================================
-// Default Salt and Hash for initial setup (PIN: 392004)
-const DEFAULT_SALT = '721e77d957cae48bb0c3186d8e3cd5b4';
-const DEFAULT_HASH = '334c8471a012972fe8753e3ee1ec38db64fedfb2309587c88807c632731735a8';
+// Default Salt and Hash for initial setup
+const DEFAULT_SALT = '23d9340ac214cf89991987abc23d0f91';
+const DEFAULT_HASH = '95f1664c534bd9271b39fefb60de18a53cb40f498fb86fb921a46f852c9a6e48';
 const EPHEMERAL_FALLBACK_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getJwtSecret() {
@@ -244,7 +244,19 @@ app.use((req, res, next) => {
 
 // Lightweight keep-alive health check endpoint for cron-job.org / Uptime monitors
 app.get('/health', (req, res) => {
-  res.status(200).send('OK - Street Talks Server is Awake');
+  const brand = envManager.getEnv('COMPANY_NAME', 'WhatsApp CRM');
+  res.status(200).send(`OK - ${brand} Server is Awake`);
+});
+
+// Public live branding endpoint (driven by COMPANY_NAME in .env, no secrets)
+app.get('/api/branding', (req, res) => {
+  envManager.syncEnvIfChanged();
+  const activeProfile = aiProfilesService.getActiveProfile();
+  const companyName = envManager.getEnv('COMPANY_NAME') || activeProfile?.businessName || 'WhatsApp CRM';
+  res.json({
+    companyName,
+    websiteUrl: envManager.getEnv('COMPANY_WEBSITE_URL', '')
+  });
 });
 
 app.use(express.static('public', {
@@ -343,13 +355,14 @@ app.use('/api/ads', adsRouter);
 
 // Public Privacy Policy & Terms of Service for Meta Developer App Review
 app.get('/privacy', (req, res) => {
+  const company = envManager.getEnv('COMPANY_NAME', 'Our Company');
   res.send(`<!DOCTYPE html>
 <html>
-<head><title>Privacy Policy - OQULIX</title><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.6;color:#333}h1{color:#111}h2{color:#333;margin-top:30px}</style></head>
+<head><title>Privacy Policy - ${company}</title><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.6;color:#333}h1{color:#111}h2{color:#333;margin-top:30px}</style></head>
 <body>
 <h1>Privacy Policy</h1>
-<p>Last updated: November 2026</p>
-<p>At OQULIX, we are committed to protecting your privacy. This Privacy Policy explains how our marketing and customer communication systems collect, use, and protect your information.</p>
+<p>Last updated: December 2026</p>
+<p>At ${company}, we are committed to protecting your privacy. This Privacy Policy explains how our marketing and customer communication systems collect, use, and protect your information.</p>
 <h2>1. Information We Collect</h2>
 <p>When you contact us via WhatsApp or submit a form through our advertising campaigns, we collect: your name, contact phone number, and any inquiries regarding our products and services.</p>
 <h2>2. How We Use Information</h2>
@@ -357,15 +370,16 @@ app.get('/privacy', (req, res) => {
 <h2>3. Data Protection & Security</h2>
 <p>We do not sell, rent, or trade your personal information with third parties. All communication data is stored securely in encrypted cloud infrastructure.</p>
 <h2>4. Contact Us</h2>
-<p>For any questions regarding this Privacy Policy or your personal data, please contact our administrative team at support@oqulix.com.</p>
+<p>For any questions regarding this Privacy Policy or your personal data, please contact our administrative team.</p>
 </body>
 </html>`);
 });
 
 app.get('/terms', (req, res) => {
+  const company = envManager.getEnv('COMPANY_NAME', 'Our Company');
   res.send(`<!DOCTYPE html>
 <html>
-<head><title>Terms of Service - OQULIX</title><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.6;color:#333}h1{color:#111}</style></head>
+<head><title>Terms of Service - ${company}</title><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.6;color:#333}h1{color:#111}</style></head>
 <body>
 <h1>Terms of Service</h1>
 <p>By using our services and communicating through our platforms, you agree to comply with and be bound by standard terms of use.</p>
@@ -462,8 +476,9 @@ async function handleMetaWebhook(req, res) {
                             phone_number: phoneNumber,
                             customer_name: customerName,
                             email: email || null,
-                            lead_status: 'HOT', // Lead ads represent direct intent
                             lead_score: 85,
+                            score_tier: 'HIGH',
+                            lead_status: 'HIGH', // Lead ads represent direct high-intent leads (75+)
                             source: 'META_LEAD_AD',
                             leadgen_id: leadgen_id,
                             form_id: form_id || leadDetails.form_id || null,
@@ -752,22 +767,206 @@ app.post('/api/admin/security/change-pin', async (req, res) => {
 // ============================================
 // Admin Dashboard API (Protected by PIN Session)
 // ============================================
+function normalizeLeadRecord(raw) {
+  const lead = { ...raw };
+  let score;
+  if (lead.lead_score !== undefined && lead.lead_score !== null && Number.isFinite(Number(lead.lead_score))) {
+    score = Math.max(0, Math.min(100, Math.round(Number(lead.lead_score))));
+  } else {
+    const legacy = String(lead.lead_status || '').toUpperCase();
+    if (legacy === 'HOT' || legacy === 'HIGH') score = 85;
+    else if (legacy === 'WARM' || legacy === 'MEDIUM') score = 55;
+    else if (legacy === 'COLD') score = 25;
+    else score = 15;
+  }
+  const tier = score >= 75 ? 'HIGH' : (score >= 45 ? 'MEDIUM' : 'LOW');
+  lead.lead_score = score;
+  lead.score_tier = tier;
+  return lead;
+}
+
 app.get('/api/admin/leads', async (req, res) => {
   try {
     const snapshot = await db.collection('leads').orderBy('updated_at', 'desc').get();
-    const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const data = snapshot.docs.map(doc => normalizeLeadRecord({ id: doc.id, ...doc.data() }));
     res.json(data);
   } catch (error) {
     console.warn('[Admin] Failed with orderBy updated_at, trying unordered get:', error.message);
     try {
       const snap = await db.collection('leads').get();
-      const fallbackData = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const fallbackData = snap.docs.map(doc => normalizeLeadRecord({ id: doc.id, ...doc.data() }));
       fallbackData.sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
       return res.json(fallbackData);
     } catch (e2) {
       console.error('[Admin] Could not read leads from database:', e2.message);
       res.json([]);
     }
+  }
+});
+
+// Create a new lead manually from the CRM page
+app.post('/api/admin/leads', async (req, res) => {
+  try {
+    const {
+      customer_name,
+      phone_number,
+      email,
+      lead_score,
+      business_type,
+      service_required,
+      budget,
+      timeline,
+      location,
+      source,
+      call_status,
+      notes,
+      requirements
+    } = req.body || {};
+
+    let digits = String(phone_number || '').replace(/\D/g, '');
+    if (digits.length === 10) digits = `91${digits}`;
+    if (!digits || digits.length < 7 || digits.length > 16) {
+      return res.status(400).json({ error: 'Please enter a valid phone number.' });
+    }
+
+    const cleanName = String(customer_name || '').trim();
+    if (!cleanName) {
+      return res.status(400).json({ error: 'Please enter the customer name.' });
+    }
+
+    // Prevent duplicate phone number entries
+    try {
+      const existingSnap = await db.collection('leads')
+        .where('phone_number', '==', digits)
+        .limit(1)
+        .get();
+      if (!existingSnap.empty) {
+        return res.status(409).json({
+          error: 'A lead with this phone number already exists in CRM.',
+          existingId: existingSnap.docs[0].id
+        });
+      }
+    } catch (dupErr) {
+      console.warn('[Admin CRM Add] Duplicate check skipped:', dupErr.message);
+    }
+
+    const rawScore = (lead_score !== undefined && lead_score !== '') ? Number(lead_score) : 50;
+    const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : 50;
+    const tier = score >= 75 ? 'HIGH' : (score >= 45 ? 'MEDIUM' : 'LOW');
+
+    const validCallStatuses = ['NOT_CALLED', 'CALLED', 'NOT_TAKEN'];
+    const normalizedCallStatus = validCallStatuses.includes(String(call_status || '').toUpperCase())
+      ? String(call_status).toUpperCase()
+      : 'NOT_CALLED';
+
+    const validSources = ['MANUAL', 'PHONE_CALL', 'WALK_IN', 'REFERRAL', 'WHATSAPP', 'META_AD', 'WEBSITE'];
+    const normalizedSource = validSources.includes(String(source || '').toUpperCase())
+      ? String(source).toUpperCase()
+      : 'MANUAL';
+
+    const nowIso = new Date().toISOString();
+    const newLeadData = {
+      customer_name: cleanName.slice(0, 120),
+      phone_number: digits,
+      email: String(email || '').trim().slice(0, 160) || null,
+      lead_score: score,
+      score_tier: tier,
+      lead_status: tier,
+      business_type: String(business_type || '').trim().slice(0, 160),
+      service_required: String(service_required || '').trim().slice(0, 160),
+      budget: String(budget || '').trim().slice(0, 120),
+      timeline: String(timeline || '').trim().slice(0, 120),
+      location: String(location || '').trim().slice(0, 140),
+      source: normalizedSource,
+      call_status: normalizedCallStatus,
+      called: normalizedCallStatus === 'CALLED',
+      called_at: normalizedCallStatus === 'CALLED' ? nowIso : null,
+      crm_notes: String(notes || '').trim().slice(0, 500),
+      requirements: String(requirements || notes || '').trim().slice(0, 500),
+      unread_count: 0,
+      human_needed: score >= 75,
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+
+    const docRef = await db.collection('leads').add(newLeadData);
+    const createdLead = normalizeLeadRecord({ id: docRef.id, ...newLeadData });
+    res.status(201).json({ success: true, id: docRef.id, lead: createdLead });
+  } catch (error) {
+    console.error('[Admin CRM Add Lead Error]:', error);
+    res.status(500).json({ error: error.message || 'Failed to add lead.' });
+  }
+});
+
+// Update lead CRM details (name, score, contact, business, service, budget, timeline, location, source, call status, notes)
+app.patch('/api/admin/leads/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const leadRef = db.collection('leads').doc(id);
+    const doc = await leadRef.get();
+    if (!doc.exists) return res.status(404).json({ error: 'Lead not found' });
+
+    const existing = doc.data() || {};
+    const {
+      customer_name,
+      email,
+      lead_score,
+      business_type,
+      service_required,
+      budget,
+      timeline,
+      location,
+      source,
+      call_status,
+      notes
+    } = req.body || {};
+    const updates = {};
+
+    if (customer_name !== undefined) {
+      const cleanName = String(customer_name).trim();
+      if (cleanName) updates.customer_name = cleanName.slice(0, 120);
+    }
+    if (email !== undefined) updates.email = String(email).trim().slice(0, 160) || null;
+    if (lead_score !== undefined && lead_score !== '') {
+      const parsed = Math.max(0, Math.min(100, Math.round(Number(lead_score))));
+      if (!Number.isFinite(parsed)) {
+        return res.status(400).json({ error: 'Score must be a number between 0 and 100.' });
+      }
+      const tier = parsed >= 75 ? 'HIGH' : (parsed >= 45 ? 'MEDIUM' : 'LOW');
+      updates.lead_score = parsed;
+      updates.score_tier = tier;
+      if (!existing.is_spam && existing.lead_status !== 'SPAM') {
+        updates.lead_status = tier;
+      }
+    }
+    if (business_type !== undefined) updates.business_type = String(business_type).trim().slice(0, 160);
+    if (service_required !== undefined) updates.service_required = String(service_required).trim().slice(0, 160);
+    if (budget !== undefined) updates.budget = String(budget).trim().slice(0, 120);
+    if (timeline !== undefined) updates.timeline = String(timeline).trim().slice(0, 120);
+    if (location !== undefined) updates.location = String(location).trim().slice(0, 140);
+    if (source !== undefined && String(source).trim() !== '') {
+      updates.source = String(source).trim().toUpperCase().slice(0, 40);
+    }
+    if (call_status !== undefined && ['NOT_CALLED', 'CALLED', 'NOT_TAKEN'].includes(String(call_status).toUpperCase())) {
+      const cs = String(call_status).toUpperCase();
+      updates.call_status = cs;
+      updates.called = cs === 'CALLED';
+      updates.called_at = cs === 'CALLED' ? new Date().toISOString() : null;
+    }
+    if (notes !== undefined) updates.crm_notes = String(notes).trim().slice(0, 500);
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ error: 'No valid fields provided to update.' });
+    }
+
+    updates.updated_at = new Date().toISOString();
+    await leadRef.update(updates);
+
+    const merged = normalizeLeadRecord({ id, ...existing, ...updates });
+    res.json({ success: true, lead: merged });
+  } catch (error) {
+    console.error('[Admin CRM Update Error]:', error);
+    res.status(500).json({ error: error.message });
   }
 });
 
@@ -1229,6 +1428,58 @@ app.get('/api/admin/ai-profiles', (req, res) => {
   }
 });
 
+async function saveAiProfilePhotoFile(file) {
+  const uploadDir = path.join(__dirname, 'public/uploads/ai_profiles');
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+  const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${(file.originalname || 'photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+  fs.writeFileSync(path.join(uploadDir, safeName), file.buffer);
+  let url = `/uploads/ai_profiles/${safeName}`;
+
+  // Also upload to Firebase Storage when connected so WhatsApp Cloud API gets a permanent public HTTPS URL
+  if (getFirebaseStatus().connected && bucket && bucket.name) {
+    try {
+      const fbFilename = `ai_profiles/${safeName}`;
+      const fileUpload = bucket.file(fbFilename);
+      const token = Date.now();
+      await fileUpload.save(file.buffer, {
+        contentType: file.mimetype || 'image/jpeg',
+        public: true,
+        metadata: { firebaseStorageDownloadTokens: token }
+      });
+      try {
+        await fileUpload.makePublic();
+        url = `https://storage.googleapis.com/${bucket.name}/${fbFilename}`;
+      } catch (e) {
+        url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(fbFilename)}?alt=media`;
+      }
+    } catch (storageErr) {
+      console.warn('[AI Profiles] Firebase Storage photo upload skipped (using local URL):', storageErr.message);
+    }
+  }
+  return url;
+}
+
+app.post('/api/admin/ai-profiles/upload-photos', upload.array('photos', 10), async (req, res) => {
+  try {
+    const files = req.files || [];
+    if (files.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one photo to upload.' });
+    }
+    const urls = [];
+    for (const file of files) {
+      if (!file || !file.buffer) continue;
+      const url = await saveAiProfilePhotoFile(file);
+      urls.push(url);
+    }
+    res.json({ success: true, urls });
+  } catch (err) {
+    console.error('[AI Training Photo Upload Error]:', err);
+    res.status(500).json({ error: err.message || 'Failed to upload sample photos.' });
+  }
+});
+
 app.post('/api/admin/ai-profiles/generate', upload.array('photos', 5), async (req, res) => {
   try {
     const companyDetails = (req.body.companyDetails || '').trim();
@@ -1238,17 +1489,10 @@ app.post('/api/admin/ai-profiles/generate', upload.array('photos', 5), async (re
       return res.status(400).json({ error: 'Please enter company details or upload at least one photo/brochure.' });
     }
 
-    // Save uploaded photos locally so they can also be used as sample photos
-    const uploadDir = path.join(__dirname, 'public/uploads/ai_profiles');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-
     const uploadedImageUrls = [];
     for (const file of files) {
-      const safeName = `${Date.now()}-${(file.originalname || 'photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      fs.writeFileSync(path.join(uploadDir, safeName), file.buffer);
-      uploadedImageUrls.push(`/uploads/ai_profiles/${safeName}`);
+      const url = await saveAiProfilePhotoFile(file);
+      uploadedImageUrls.push(url);
     }
 
     const generated = await generateTrainingProfile(companyDetails, files);

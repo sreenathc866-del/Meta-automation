@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Street Talks - In-Auto Advertising CRM & Dashboard</title>
+    <title>WhatsApp CRM &amp; Dashboard</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3">
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3">
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3">
@@ -13,8 +13,8 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=32">
+    <meta name="apple-mobile-web-app-title" content="WhatsApp CRM">
+    <link rel="stylesheet" href="style.css?v=36">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -134,7 +134,7 @@
                 padding: 0 9px !important;
                 font-size: 0.74rem !important;
             }
-            #ai-training-panel, #ads-panel, #bulk-panel {
+            #ai-training-panel, #ads-panel, #bulk-panel, #crm-panel {
                 padding-top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
             }
         }
@@ -169,7 +169,7 @@
             touch-action: manipulation !important;
             -webkit-tap-highlight-color: transparent;
         }
-        .leads-list, #ai-training-panel, #ads-panel, #bulk-panel, #chat-window {
+        .leads-list, #ai-training-panel, #ads-panel, #bulk-panel, #crm-panel, #chat-window {
             -webkit-overflow-scrolling: touch !important;
             overscroll-behavior-y: contain !important;
             touch-action: pan-y !important;
@@ -178,8 +178,8 @@
     <header class="navbar">
         <div class="logo">
             <div style="display: flex; align-items: center; gap: 8px;">
-                <img src="/favicon-32x32.png" alt="Street Talks" style="width: 24px; height: 24px; border-radius: 4px; object-fit: contain;">
-                <span>Street Talks</span>
+                <img src="/favicon-32x32.png" alt="Logo" style="width: 24px; height: 24px; border-radius: 4px; object-fit: contain;">
+                <span id="brand-name-nav">WhatsApp CRM</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
                 <button id="theme-toggle-btn" class="nav-icon-btn" onclick="toggleDarkMode()" title="Toggle Dark Mode">
@@ -200,8 +200,8 @@
             </div>
         </div>
         <div class="stats">
-            <span class="stat-badge">Total: <span id="total-count">0</span></span>
-            <span class="stat-badge hot-badge">🔥 <span id="hot-count">0</span> HOT</span>
+            <span class="stat-badge" onclick="showCrmPanel('ALL')" style="cursor: pointer;" title="Open CRM Leads">Total: <span id="total-count">0</span></span>
+            <span class="stat-badge high-score-badge" onclick="showCrmPanel('HIGH')" style="cursor: pointer;" title="View High Score (75+) Leads in CRM">⭐ <span id="high-score-count">0</span> High (75+)</span>
             <button id="enable-notif-btn" onclick="requestAppNotifications()" style="background: #f59e0b; color: white; border: none; cursor: pointer;" title="Enable App Icon Badge & Notifications">🔔 Alerts</button>
             <button id="nav-more-btn" class="nav-icon-btn" onclick="toggleNavMoreMenu(undefined, event)" style="margin-left: auto;" title="Menu">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24" style="width: 18px; height: 18px;">
@@ -211,6 +211,7 @@
                 </svg>
             </button>
             <div id="nav-more-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 0; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,0.35); min-width: 240px; z-index: 99999; overflow: hidden; flex-direction: column;">
+                <button onclick="toggleCrmPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📋 CRM</button>
                 <button onclick="openExportExcelModal(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">📊 Export Excel</button>
                 <button onclick="toggleAiTrainingPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🧠 AI Training</button>
                 <button onclick="toggleAdsPanel(); toggleNavMoreMenu(false, event);" style="width: 100%; text-align: left; padding: 15px 18px !important; background: transparent; border: none; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 1rem !important; cursor: pointer; display: flex; align-items: center; gap: 12px;">🎯 Meta Ads</button>
@@ -263,7 +264,7 @@
                     <span id="unread-inbox-badge" style="display: none; background: #00a884; color: white; font-size: 0.68rem; padding: 1px 6px; border-radius: 10px; font-weight: 700;">0</span>
                 </button>
                 <button id="filter-unread-btn" class="wa-filter-chip" onclick="setFilter('UNREAD')">Unread</button>
-                <button id="filter-hot-btn" class="wa-filter-chip" onclick="setFilter('HOT')">🔥 HOT</button>
+                <button id="filter-high-btn" class="wa-filter-chip" onclick="setFilter('HIGH')">⭐ High (75+)</button>
                 <button id="filter-not-called-btn" class="wa-filter-chip" onclick="setFilter('NOT_CALLED')">Not Called</button>
                 <button id="filter-not-taken-btn" class="wa-filter-chip" onclick="setFilter('NOT_TAKEN')">Not Taken</button>
                 <button id="filter-spam-btn" class="wa-filter-chip" onclick="setFilter('SPAM')">🚫 Spam</button>
@@ -295,7 +296,7 @@
                 </div>
                 <div style="display: flex; align-items: center; gap: 15px;">
                     <div class="badges" id="detail-badges">
-                        <span class="status-badge HOT">HOT</span>
+                        <span class="status-badge score-high">75+ · High</span>
                     </div>
                     <!-- Three dots menu icon -->
                     <div style="position: relative;">
@@ -456,7 +457,7 @@
                         <h3 style="margin: 0 0 0.4rem 0; font-size: 0.95rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">✨ Auto-Generate AI Training</h3>
                         <p style="margin: 0 0 0.75rem 0; font-size: 0.78rem; color: var(--text-secondary);">Paste your company details and/or upload photos, brochures, or price cards. AI will write the full training for you.</p>
 
-                        <textarea id="ai-gen-details" rows="4" placeholder="e.g. We are Street Talks Web Studio in Kochi. We build fast mobile-friendly websites starting at ₹4,999, e-commerce stores at ₹12,999, delivery in 5 days..." style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem; margin-bottom: 0.6rem; resize: vertical;"></textarea>
+                        <textarea id="ai-gen-details" rows="4" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem; margin-bottom: 0.6rem; resize: vertical;"></textarea>
 
                         <div style="margin-bottom: 0.75rem;">
                             <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px; color: var(--text-secondary);">Upload Photos / Brochures / Rate Cards (Optional, up to 5)</label>
@@ -482,29 +483,38 @@
 
                     <div style="margin-bottom: 0.75rem;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Profile Name (File Title)</label>
-                        <input type="text" id="ai-prof-name" placeholder="e.g. Website Development" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
+                        <input type="text" id="ai-prof-name" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
                     </div>
 
                     <div style="margin-bottom: 0.75rem;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business / Brand Name (used in greeting)</label>
-                        <input type="text" id="ai-prof-business" placeholder="e.g. Street Talks Web Studio" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
+                        <input type="text" id="ai-prof-business" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
                     </div>
 
                     <div style="margin-bottom: 0.75rem;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Short Summary</label>
-                        <input type="text" id="ai-prof-desc" placeholder="e.g. Custom mobile-friendly websites & landing pages" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
+                        <input type="text" id="ai-prof-desc" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem;">
                     </div>
 
-                    <div style="margin-bottom: 0.75rem;">
-                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.82rem; cursor: pointer;">
+                    <div style="margin-bottom: 0.75rem; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary);">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer;">
                             <input type="checkbox" id="ai-prof-photos">
-                            <span>Auto-send Autorickshaw Sample Photos when customer asks for samples</span>
+                            <span>Auto-send Sample Photos when customer asks for samples</span>
                         </label>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                <input type="file" id="ai-prof-photos-input" accept="image/*" multiple style="display: none;" onchange="uploadAiProfileSamplePhotos(event)">
+                                <button type="button" id="ai-prof-add-photos-btn" onclick="document.getElementById('ai-prof-photos-input').click()" style="background: #2563eb; color: #ffffff; border: none; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">📷 Add Photos</button>
+                                <span id="ai-prof-photos-count" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">0 photos added</span>
+                            </div>
+                            <span id="ai-prof-photos-status" style="font-size: 0.75rem; color: #00a884; font-weight: 600;"></span>
+                        </div>
+                        <div id="ai-prof-sample-gallery" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;"></div>
                     </div>
 
                     <div style="margin-bottom: 0.9rem;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">AI Training Instructions (Prompt)</label>
-                        <textarea id="ai-prof-instructions" rows="13" placeholder="Tell the AI what you sell, how to reply in English/Manglish, pricing rules, and when to mark as HOT..." style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; line-height: 1.45; resize: vertical;"></textarea>
+                        <textarea id="ai-prof-instructions" rows="13" style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; line-height: 1.45; resize: vertical;"></textarea>
                     </div>
 
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
@@ -525,13 +535,13 @@
                 
                 <div style="margin-bottom: 1rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Template Name</label>
-                    <input type="text" id="bulk-template" placeholder="e.g. hello_testing_" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
+                    <input type="text" id="bulk-template" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
                     <small style="color: #6b7280;">The exact name of your approved Meta template.</small>
                 </div>
                 
                 <div style="margin-bottom: 1rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Language Code</label>
-                    <input type="text" id="bulk-language" value="en" placeholder="e.g. en or en_US" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
+                    <input type="text" id="bulk-language" value="en" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
                 </div>
                 
                 <div style="margin-bottom: 1rem;">
@@ -544,7 +554,7 @@
 
                 <div style="margin-bottom: 1rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Template Variables (Optional)</label>
-                    <input type="text" id="bulk-variables" placeholder="e.g. John, 50% off" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
+                    <input type="text" id="bulk-variables" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
                     <small style="color: #6b7280;">Comma-separated values for your template body variables (e.g., {{1}}, {{2}}).</small>
                 </div>
 
@@ -556,7 +566,7 @@
 
                 <div style="margin-bottom: 1.5rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Phone Numbers</label>
-                    <textarea id="bulk-numbers" rows="8" placeholder="Paste phone numbers here...&#10;One number per line&#10;Include country code (e.g. 919876543210)" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; resize: vertical; font-size: 1rem;"></textarea>
+                    <textarea id="bulk-numbers" rows="8" placeholder="Paste phone numbers here (one per line, with country code)" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; resize: vertical; font-size: 1rem;"></textarea>
                 </div>
 
                 <button id="bulk-send-btn" class="primary-btn" onclick="sendBulkBroadcast()" style="width: 100%; background-color: #10b981; font-size: 1.1rem; padding: 12px;">🚀 Send Broadcast</button>
@@ -566,7 +576,7 @@
         </section>
 
         <!-- Meta Ads Dashboard Panel -->
-        <section class="detail-panel" id="ads-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow: hidden; height: 100%; min-height: 0; padding: 0.75rem 1rem;">
+        <section class="detail-panel" id="ads-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow-y: auto; overflow-x: hidden; height: 100%; min-height: 0; padding: 0.75rem 1rem;">
             <!-- Top Control Bar (Unified Header & Accounts) -->
             <div class="ads-header-card" style="display: flex; justify-content: space-between; align-items: center; background: var(--bg-surface); border: 1px solid var(--border-card); box-shadow: var(--card-shadow); border-radius: 8px; padding: 0.6rem 1rem; margin-bottom: 0.6rem; gap: 0.75rem; flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -682,16 +692,16 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Campaign Name</label>
-                            <input type="text" id="camp-name" placeholder="e.g. Q4 VR Healthcare Promotion" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;">
+                            <input type="text" id="camp-name" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;">
                         </div>
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Product / Service Name</label>
-                            <input type="text" id="ai-product-name" placeholder="e.g. Street Talks In-Auto Advertising" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;">
+                            <input type="text" id="ai-product-name" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;">
                         </div>
                     </div>
                     <div style="margin-bottom: 1rem;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Key Value Proposition & Offer Details</label>
-                        <textarea id="ai-product-desc" rows="2" placeholder="e.g. Interactive VR rehab system for clinics. 30% faster recovery metrics, gamified motor exercises, free clinic demo." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;"></textarea>
+                        <textarea id="ai-product-desc" rows="2" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;"></textarea>
                     </div>
                     <button id="btn-generate-ai" onclick="runAiGeneration()" class="primary-btn" style="background: #8b5cf6; display: flex; align-items: center; gap: 6px; padding: 8px 16px;">
                         ✨ Generate AI Ad Copy & Angles
@@ -714,7 +724,7 @@
                             </div>
                             <div style="margin-bottom: 0.75rem;">
                                 <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Description / Subtitle</label>
-                                <input type="text" id="camp-description" placeholder="e.g. Chat with us on WhatsApp" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
                             </div>
                             <div style="margin-bottom: 0.75rem;">
                                 <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Ad Image (Upload or URL)</label>
@@ -730,7 +740,7 @@
                                 <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
                                     <div style="width: 32px; height: 32px; border-radius: 50%; background: #3b82f6; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.8rem; flex-shrink: 0;">O</div>
                                     <div style="min-width: 0;">
-                                        <div style="font-weight: 600; font-size: 0.85rem;">Street Talks</div>
+                                        <div id="preview-brand-name" style="font-weight: 600; font-size: 0.85rem;">Your Brand</div>
                                         <div style="font-size: 0.7rem; color: #6b7280;">Sponsored • 🌐</div>
                                     </div>
                                 </div>
@@ -741,7 +751,7 @@
                                 <div style="padding: 10px 12px; background: #f9fafb; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid #f3f4f6;">
                                     <div style="flex: 1; min-width: 0; overflow: hidden;">
                                         <div id="preview-destination-label" style="display: none;"></div>
-                                        <div id="preview-headline" style="font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chat with Street Talks</div>
+                                        <div id="preview-headline" style="font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chat with us on WhatsApp</div>
                                         <div id="preview-desc" style="font-size: 0.75rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Instant responses on WhatsApp</div>
                                     </div>
                                     <button style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
@@ -801,7 +811,7 @@
                             </div>
                             <div>
                                 <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Or Custom WhatsApp Number:</label>
-                                <input type="text" id="camp-whatsapp-number" placeholder="e.g. +91 94970 34866" 
+                                <input type="text" id="camp-whatsapp-number" 
                                        style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.88rem; font-weight: 600; background: var(--bg-surface); color: var(--text-primary);"
                                        oninput="updateWhatsAppPreviewNumber(this.value)">
                             </div>
@@ -820,12 +830,11 @@
                             <span style="font-size: 0.72rem; background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; padding: 2px 8px; border-radius: 12px; font-weight: 700;">Destination Link</span>
                         </div>
                         <p style="font-size: 0.76rem; color: var(--text-secondary); margin: 0 0 10px 0;">
-                            Paste your direct WhatsApp link (e.g. <code>https://wa.me/919497034866...</code>) or your company website URL.
+                            Paste your direct WhatsApp link or your company website URL.
                         </p>
                         <div>
                             <input type="url" id="camp-website-url" 
-                                   value="https://wa.me/919497034866?text=Hi,%20I%20am%20interested%20in%20your%20digital%20marketing%20service" 
-                                   placeholder="https://wa.me/919497034866 or https://yourwebsite.com" 
+                                   value="" 
                                    style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.9rem; font-weight: 500; background: var(--bg-surface); color: var(--text-primary);"
                                    oninput="updateWebsitePreviewUrl(this.value)">
                         </div>
@@ -917,7 +926,7 @@
 
                         <input type="range" id="camp-budget-slider" min="94" max="10000" step="10" value="500" 
                                style="width: 100%; accent-color: #2563eb; cursor: pointer;" 
-                               oninput="onBudgetChange(this.value)">
+                               oninput="onBudgetChange(this.value, 'slider')">
 
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px;">
                             <span id="budget-min-label" style="font-size: 0.75rem; color: var(--text-secondary);">Min: ₹94.00</span>
@@ -925,7 +934,8 @@
                                 <span style="font-size: 0.8rem; color: var(--text-secondary);">Custom ₹:</span>
                                 <input type="number" id="camp-budget" value="500" min="94" 
                                        style="width: 90px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.85rem; font-weight: 600;"
-                                       oninput="onBudgetChange(this.value)">
+                                       oninput="onBudgetChange(this.value, 'input')"
+                                       onblur="enforceMinBudget()">
                             </div>
                             <span style="font-size: 0.75rem; color: var(--text-secondary);">Max: ₹10,000+</span>
                         </div>
@@ -1005,7 +1015,7 @@
                                 <div style="display: flex; align-items: center; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); padding: 4px 10px;">
                                     <span style="color: var(--text-secondary); margin-right: 8px; font-size: 1rem;">🔍</span>
                                     <input type="text" id="camp-location-search" 
-                                           placeholder="Type to add more locations (e.g. Ponnani, Kochi, Thrissur...)" 
+                                           placeholder="Search locations..." 
                                            style="border: none; outline: none; background: transparent; width: 100%; padding: 6px 0; color: var(--text-primary); font-size: 0.9rem;"
                                            autocomplete="off"
                                            oninput="handleLocationInput(this.value)">
@@ -1052,7 +1062,7 @@
                         <div style="position: relative;">
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Interests & Demographics)</label>
                             <div id="selected-interests-chips" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;"></div>
-                            <input type="text" id="camp-interest-search" placeholder="Search Meta interests (e.g. Small business, Web design, Marketing)..." autocomplete="off" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
+                            <input type="text" id="camp-interest-search" placeholder="Search Meta interests..." autocomplete="off" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
                             <input type="hidden" id="camp-interests" value="">
                             <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); max-height: 220px; overflow-y: auto; margin-top: 4px;"></div>
                         </div>
@@ -1072,16 +1082,211 @@
             </div>
         </div>
 
+        <!-- CRM Leads Dashboard Panel -->
+        <section class="detail-panel" id="crm-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow-y: auto; overflow-x: hidden; height: 100%; min-height: 0; padding: 0.75rem 1rem;">
+            <!-- Header Bar -->
+            <div class="crm-header-card">
+                <div class="crm-header-left">
+                    <span class="crm-title">
+                        <span>📋</span> CRM Leads
+                    </span>
+                    <span id="crm-live-pill" class="crm-live-pill" title="Updates automatically whenever a WhatsApp message arrives">
+                        <span class="crm-live-dot"></span> Auto-Sync Live
+                    </span>
+                    <span id="crm-showing-count" class="crm-count-pill">0 Leads</span>
+                </div>
+                <div class="crm-header-actions">
+                    <button type="button" onclick="openCrmAddModal()" class="crm-action-btn crm-action-add">➕ Add Lead</button>
+                    <button type="button" onclick="openExportExcelModal()" class="crm-action-btn crm-action-export">📊 Export Excel</button>
+                    <button type="button" onclick="fetchLeads()" class="crm-action-btn">🔄 Refresh</button>
+                    <button type="button" onclick="hideCrmPanel()" class="crm-action-btn crm-action-close" title="Close CRM">✖ Close</button>
+                </div>
+            </div>
+
+            <!-- Live Score Summary Cards -->
+            <div class="crm-stats-grid">
+                <button type="button" class="crm-stat-card crm-stat-total" onclick="setCrmFilter('ALL')">
+                    <div class="crm-stat-label">Total Leads</div>
+                    <div id="crm-stat-total" class="crm-stat-value">0</div>
+                </button>
+                <button type="button" class="crm-stat-card crm-stat-high" onclick="setCrmFilter('HIGH')">
+                    <div class="crm-stat-label">High Score (75+)</div>
+                    <div id="crm-stat-high" class="crm-stat-value">0</div>
+                </button>
+                <button type="button" class="crm-stat-card crm-stat-medium" onclick="setCrmFilter('MEDIUM')">
+                    <div class="crm-stat-label">Medium (45–74)</div>
+                    <div id="crm-stat-medium" class="crm-stat-value">0</div>
+                </button>
+                <button type="button" class="crm-stat-card crm-stat-low" onclick="setCrmFilter('LOW')">
+                    <div class="crm-stat-label">Low (0–44)</div>
+                    <div id="crm-stat-low" class="crm-stat-value">0</div>
+                </button>
+                <button type="button" class="crm-stat-card crm-stat-notcalled" onclick="setCrmFilter('NOT_CALLED')">
+                    <div class="crm-stat-label">Not Called</div>
+                    <div id="crm-stat-notcalled" class="crm-stat-value">0</div>
+                </button>
+            </div>
+
+            <!-- Main CRM Card: Search, Filters, Sort & Auto-Updating Leads List -->
+            <div class="crm-table-card">
+                <div class="crm-toolbar">
+                    <div class="crm-search-box">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px; color: var(--text-secondary); flex-shrink: 0;">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                        </svg>
+                        <input type="text" id="crm-search-input" placeholder="Search by name, phone number, business, or message..." oninput="onCrmSearchInput(this.value)">
+                        <button type="button" id="crm-search-clear" onclick="clearCrmSearch()" style="display: none;">✕</button>
+                    </div>
+
+                    <div class="crm-toolbar-right">
+                        <div class="crm-filter-chips" id="crm-filter-chips">
+                            <button type="button" id="crm-chip-ALL" class="crm-filter-chip active" onclick="setCrmFilter('ALL')">All</button>
+                            <button type="button" id="crm-chip-HIGH" class="crm-filter-chip" onclick="setCrmFilter('HIGH')">⭐ High (75+)</button>
+                            <button type="button" id="crm-chip-MEDIUM" class="crm-filter-chip" onclick="setCrmFilter('MEDIUM')">Medium (45–74)</button>
+                            <button type="button" id="crm-chip-LOW" class="crm-filter-chip" onclick="setCrmFilter('LOW')">Low (0–44)</button>
+                            <button type="button" id="crm-chip-NOT_CALLED" class="crm-filter-chip" onclick="setCrmFilter('NOT_CALLED')">Not Called</button>
+                            <button type="button" id="crm-chip-NOT_TAKEN" class="crm-filter-chip" onclick="setCrmFilter('NOT_TAKEN')">Not Taken</button>
+                            <button type="button" id="crm-chip-CALLED" class="crm-filter-chip" onclick="setCrmFilter('CALLED')">Called</button>
+                            <button type="button" id="crm-chip-SPAM" class="crm-filter-chip" onclick="setCrmFilter('SPAM')">🚫 Spam</button>
+                        </div>
+
+                        <select id="crm-sort-select" class="crm-sort-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
+                            <option value="SCORE_DESC">Sort: Highest Score</option>
+                            <option value="RECENT">Sort: Latest Message</option>
+                            <option value="NEWEST">Sort: Newest Added</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Desktop Table View -->
+                <div class="crm-table-wrapper">
+                    <table class="crm-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 24%;">Lead (Name &amp; Number)</th>
+                                <th style="width: 18%;">Score (0–100)</th>
+                                <th style="width: 26%;">Interest &amp; Last Message</th>
+                                <th style="width: 13%;">Call Status</th>
+                                <th style="width: 9%;">Updated</th>
+                                <th style="width: 10%; text-align: right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="crm-table-body">
+                            <tr>
+                                <td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">Loading leads...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Mobile Card List View -->
+                <div id="crm-mobile-list" class="crm-mobile-list"></div>
+            </div>
+        </section>
+
         <div id="empty-state" class="empty-state" style="flex-direction: column; gap: 14px; border-bottom: 6px solid #00a884; background: var(--bg-primary);">
             <div style="width: 76px; height: 76px; border-radius: 50%; background: rgba(0, 168, 132, 0.12); display: flex; align-items: center; justify-content: center;">
-                <img src="/icon-192.png" alt="Street Talks" style="width: 48px; height: 48px; border-radius: 12px; object-fit: contain;">
+                <img src="/icon-192.png" alt="Logo" style="width: 48px; height: 48px; border-radius: 12px; object-fit: contain;">
             </div>
             <div style="text-align: center; max-width: 360px; padding: 0 1rem;">
-                <h2 style="font-size: 1.45rem; font-weight: 400; color: var(--text-primary); margin-bottom: 6px;">Street Talks WhatsApp</h2>
+                <h2 id="brand-name-empty" style="font-size: 1.45rem; font-weight: 400; color: var(--text-primary); margin-bottom: 6px;">WhatsApp CRM</h2>
                 <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5;">Select a chat on the left to read messages, send voice notes, or manage leads with AI.</p>
             </div>
         </div>
     </main>
+
+    <!-- CRM Add / Edit Lead Modal -->
+    <div id="crm-edit-modal" class="modal-overlay" style="display: none; z-index: 100020;">
+        <div class="modal-content" style="max-width: 520px; width: 94%; max-height: 90vh; overflow-y: auto; text-align: left; align-items: stretch; padding: 1.35rem 1.5rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 1rem;">
+                <h3 id="crm-modal-title" style="margin: 0; font-size: 1.08rem; color: var(--text-primary);">➕ Add New CRM Lead</h3>
+                <button type="button" onclick="closeCrmEditModal()" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-secondary);">✖</button>
+            </div>
+            <input type="hidden" id="crm-edit-id">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Customer Name *</label>
+                    <input type="text" id="crm-edit-name" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Phone Number *</label>
+                    <input type="tel" id="crm-edit-phone" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div style="width: 100%; margin-bottom: 0.8rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">Lead Score (0–100)</label>
+                    <span id="crm-edit-tier-preview" class="status-badge score-medium">50 · Medium</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <input type="range" id="crm-edit-score-range" min="0" max="100" value="50" oninput="syncCrmEditScore(this.value, 'slider')" style="flex: 1; accent-color: #00a884;">
+                    <input type="number" id="crm-edit-score" min="0" max="100" value="50" oninput="syncCrmEditScore(this.value, 'input')" onblur="syncCrmEditScore(this.value, 'blur')" style="width: 68px; padding: 6px 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-weight: 700; text-align: center;">
+                </div>
+                <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 3px;">75–100 = High Score &nbsp;•&nbsp; 45–74 = Medium &nbsp;•&nbsp; 0–44 = Low</div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Email (Optional)</label>
+                    <input type="email" id="crm-edit-email" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Location / City</label>
+                    <input type="text" id="crm-edit-location" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Business Type / Company</label>
+                    <input type="text" id="crm-edit-business" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Service / Product</label>
+                    <input type="text" id="crm-edit-service" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Budget</label>
+                    <input type="text" id="crm-edit-budget" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Timeline</label>
+                    <input type="text" id="crm-edit-timeline" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Source</label>
+                    <select id="crm-edit-source" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="MANUAL">Manual Entry</option>
+                        <option value="PHONE_CALL">Phone Call</option>
+                        <option value="WALK_IN">Walk-In</option>
+                        <option value="REFERRAL">Referral</option>
+                        <option value="WHATSAPP">WhatsApp</option>
+                        <option value="META_AD">Meta Ad</option>
+                        <option value="WEBSITE">Website</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Status</label>
+                    <select id="crm-edit-call-status" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="NOT_CALLED">Not Called</option>
+                        <option value="CALLED">✓ Called</option>
+                        <option value="NOT_TAKEN">📵 Not Taken</option>
+                    </select>
+                </div>
+            </div>
+            <div style="width: 100%; margin-bottom: 1rem;">
+                <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Notes / Requirements</label>
+                <textarea id="crm-edit-notes" rows="2" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; resize: vertical; box-sizing: border-box;"></textarea>
+            </div>
+            <div id="crm-edit-error" style="display: none; width: 100%; margin-bottom: 0.8rem; padding: 8px 10px; border-radius: 6px; background: #fee2e2; color: #b91c1c; font-size: 0.82rem; font-weight: 600; box-sizing: border-box;"></div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; width: 100%;">
+                <button type="button" onclick="closeCrmEditModal()" class="btn-cancel" style="padding: 8px 16px;">Cancel</button>
+                <button type="button" id="crm-edit-save-btn" onclick="saveCrmLeadEdit()" class="primary-btn" style="background: #00a884; padding: 8px 18px; width: auto;">💾 Save Lead</button>
+            </div>
+        </div>
+    </div>
 
     <!-- Media Preview Modal -->
     <div id="media-preview-modal" class="modal-overlay" style="display: none;">
@@ -1115,8 +1320,8 @@
         <div style="display: flex; flex-direction: column; align-items: center; max-width: 320px; width: 100%;">
             <!-- Logo & Brand Header -->
             <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 20px;">
-                <img src="/favicon-32x32.png" alt="Street Talks" style="width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 4px 15px rgba(0,0,0,0.4);">
-                <span style="font-size: 1.35rem; font-weight: 700; letter-spacing: -0.4px; color: #ffffff;">Street Talks</span>
+                <img src="/favicon-32x32.png" alt="Logo" style="width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 4px 15px rgba(0,0,0,0.4);">
+                <span id="brand-name-pin" style="font-size: 1.35rem; font-weight: 700; letter-spacing: -0.4px; color: #ffffff;">WhatsApp CRM</span>
             </div>
             
             <!-- Main Keypad View -->
@@ -1421,7 +1626,7 @@
                 <div id="set-pane-wallpaper">
                     <div id="wp-preview-box" style="height: 135px; border-radius: 10px; border: 1px solid var(--border-color); background-color: #efeae2; background-size: cover; background-position: center; padding: 14px; display: flex; flex-direction: column; justify-content: center; gap: 8px; margin-bottom: 14px; position: relative; overflow: hidden;">
                         <div style="align-self: flex-start; background: #ffffff; color: #111b21; padding: 6px 10px; border-radius: 0 8px 8px 8px; font-size: 0.8rem; box-shadow: 0 1px 1px rgba(0,0,0,0.12); max-width: 75%; position: relative; z-index: 1;">Hi! Can I get more details?</div>
-                        <div style="align-self: flex-end; background: #d9fdd3; color: #111b21; padding: 6px 10px; border-radius: 8px 0 8px 8px; font-size: 0.8rem; box-shadow: 0 1px 1px rgba(0,0,0,0.12); max-width: 75%; position: relative; z-index: 1;">Sure! Welcome to Street Talks. ✓✓</div>
+                        <div id="wp-preview-welcome" style="align-self: flex-end; background: #d9fdd3; color: #111b21; padding: 6px 10px; border-radius: 8px 0 8px 8px; font-size: 0.8rem; box-shadow: 0 1px 1px rgba(0,0,0,0.12); max-width: 75%; position: relative; z-index: 1;">Sure! Welcome to our team. ✓✓</div>
                     </div>
 
                     <div style="margin-bottom: 14px;">
@@ -1489,7 +1694,7 @@
 
                     <div style="margin-bottom: 10px;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">About (WhatsApp Status Line, max 139 chars)</label>
-                        <input type="text" id="meta-prof-about" maxlength="139" placeholder="e.g. Street Talks — Kochi In-Auto Advertising" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                        <input type="text" id="meta-prof-about" maxlength="139" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
                     </div>
 
                     <div style="margin-bottom: 10px;">
@@ -1500,11 +1705,11 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Address</label>
-                            <input type="text" id="meta-prof-address" maxlength="256" placeholder="e.g. MG Road, Kochi" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                            <input type="text" id="meta-prof-address" maxlength="256" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
                         </div>
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Business Email</label>
-                            <input type="email" id="meta-prof-email" maxlength="128" placeholder="e.g. sreenathc866@gmail.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
+                            <input type="email" id="meta-prof-email" maxlength="128" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem;">
                         </div>
                     </div>
 
@@ -1556,11 +1761,11 @@
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Alert / Recovery Email</label>
-                            <input type="email" id="alert-email-input" placeholder="owner@company.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                            <input type="email" id="alert-email-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
                         </div>
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Personal WhatsApp</label>
-                            <input type="text" id="alert-phone-input" placeholder="e.g. 919876543210" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                            <input type="text" id="alert-phone-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
                         </div>
                     </div>
 

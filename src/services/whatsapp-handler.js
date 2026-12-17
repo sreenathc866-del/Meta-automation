@@ -55,6 +55,36 @@ const SPAM_THRESHOLD = 10;
 const recentGreetingStateByPhone = new Map();
 const GREETING_COOLDOWN_MS = 15 * 60 * 1000;
 
+function normalizeLeadScore(rawScore, fallback = 15) {
+  const num = Number(rawScore);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+function getScoreTier(score) {
+  const s = normalizeLeadScore(score, 0);
+  if (s >= 75) return 'HIGH';
+  if (s >= 45) return 'MEDIUM';
+  return 'LOW';
+}
+
+function isGenericLeadName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return true;
+  return /^(unknown|unknown user|whatsapp customer|broadcast recipient|lead ad user|customer|user)$/i.test(clean);
+}
+
+function resolveLegacyScore(lead) {
+  if (lead && lead.lead_score !== undefined && lead.lead_score !== null && Number.isFinite(Number(lead.lead_score))) {
+    return normalizeLeadScore(lead.lead_score, 15);
+  }
+  const st = String(lead?.lead_status || '').toUpperCase();
+  if (st === 'HOT' || st === 'HIGH') return 85;
+  if (st === 'WARM' || st === 'MEDIUM') return 55;
+  if (st === 'COLD') return 25;
+  return 15;
+}
+
 envManager.onEnvChange((event) => {
   if (event.hasAny(WHATSAPP_ENV_KEYS) || event.fileExists === false) {
     photosSentNumbers.clear();
@@ -337,10 +367,14 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     const existingLeadSnap = await leadsRef.where('phone_number', '==', phoneNumber).limit(1).get();
 
     if (existingLeadSnap.empty) {
+      const initialScore = referralData ? 55 : 15;
+      const initialTier = getScoreTier(initialScore);
       const newLeadData = {
         phone_number: phoneNumber,
-        customer_name: customerName || 'Unknown User',
-        lead_status: referralData ? 'WARM' : 'UNQUALIFIED',
+        customer_name: !isGenericLeadName(customerName) ? String(customerName).trim() : 'Unknown User',
+        lead_score: initialScore,
+        score_tier: initialTier,
+        lead_status: initialTier,
         source: referralData ? 'META_CTWA_AD' : 'ORGANIC_WHATSAPP',
         ad_id: referralData ? referralData.source_id : null,
         ad_headline: referralData ? referralData.headline : null,
@@ -349,11 +383,11 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       };
       const newLeadRef = await leadsRef.add(newLeadData);
       lead = { id: newLeadRef.id, ...newLeadData };
-      console.log(`[WhatsApp] Created new lead: ${lead.id}`);
+      console.log(`[WhatsApp] Created new lead: ${lead.id} (score=${initialScore}, tier=${initialTier})`);
     } else {
       const leadDoc = existingLeadSnap.docs[0];
       lead = { id: leadDoc.id, ...leadDoc.data() };
-      console.log(`[WhatsApp] Found existing lead: ${lead.id} (${lead.lead_status})`);
+      console.log(`[WhatsApp] Found existing lead: ${lead.id} (score=${resolveLegacyScore(lead)})`);
 
       if (referralData && !lead.ad_id) {
         await leadDoc.ref.update({
@@ -428,19 +462,31 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         console.error('[WhatsApp] Failed to save customer message:', insertErr);
       }
 
-      // Update lead with unread counter, last message preview, and latest timestamp
+      // Update lead with unread counter, name (if improved), baseline score, last message preview, and latest timestamp
       try {
         const leadDocRef = db.collection('leads').doc(lead.id);
         const currentUnread = Number(lead.unread_count || 0);
+        const baselineScore = resolveLegacyScore(lead);
+        const baselineTier = getScoreTier(baselineScore);
         const leadUpdates = {
           unread_count: currentUnread + 1,
           last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
           last_message_sender: 'customer',
           updated_at: new Date().toISOString()
         };
-        if (lead.lead_status === 'BROADCAST') {
-          leadUpdates.lead_status = 'UNQUALIFIED';
-          lead.lead_status = 'UNQUALIFIED';
+        if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
+          leadUpdates.customer_name = String(customerName).trim();
+          lead.customer_name = leadUpdates.customer_name;
+        }
+        if (lead.lead_score === undefined || lead.lead_score === null || !Number.isFinite(Number(lead.lead_score))) {
+          leadUpdates.lead_score = baselineScore;
+          lead.lead_score = baselineScore;
+        }
+        if (!lead.score_tier || lead.lead_status === 'BROADCAST' || ['HOT', 'WARM', 'COLD', 'UNQUALIFIED'].includes(String(lead.lead_status || '').toUpperCase())) {
+          leadUpdates.score_tier = baselineTier;
+          leadUpdates.lead_status = baselineTier;
+          lead.score_tier = baselineTier;
+          lead.lead_status = baselineTier;
         }
         await leadDocRef.update(leadUpdates);
         lead.unread_count = currentUnread + 1;
@@ -548,7 +594,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       !/^\+?\d{6,15}$/.test(strippedName);
 
     const displayName = isActualName ? strippedName : 'there';
-    const brandName = activeProfile.businessName || 'Street Talks';
+    const brandName = activeProfile.businessName || envManager.getEnv('COMPANY_NAME') || activeProfile.name || 'our team';
 
     let greetingPrefix = 'Hi';
     if (timeGreetingMatch) {
@@ -622,8 +668,11 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   }
 
   // 4b. Automatically send sample photos ONLY if active profile enables sample photos (ONLY ONCE per customer)
+  const effectiveScore = leadData.lead_score !== undefined
+    ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
+    : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
-  const wantsPhotos = activeProfile.sendSamplePhotos && (leadData.send_sample_photos || leadData.lead_status === 'HOT') && !alreadySent;
+  const wantsPhotos = activeProfile.sendSamplePhotos && (leadData.send_sample_photos || effectiveScore >= 75) && !alreadySent;
 
   if (wantsPhotos) {
     // Mark immediately to prevent duplicate runs
@@ -640,12 +689,6 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         sampleImages = activeProfile.sampleImages
           .map(img => img.startsWith('http') ? img : (baseUrl ? `${baseUrl}${img}` : ''))
           .filter(Boolean);
-      } else if (activeProfile.id === 'autorickshaw_ads' && baseUrl) {
-        sampleImages = [
-          `${baseUrl}/images/autoads_screen_live.jpg`,
-          `${baseUrl}/images/autoads_pricing_proposal.jpg`,
-          `${baseUrl}/images/autoads_malayalam_offer.jpg`
-        ];
       } else if (!baseUrl) {
         console.warn('[WhatsApp] Skipping relative sample photos: set BASE_URL in .env to enable public image links.');
       }
@@ -677,22 +720,30 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         ai_profile_id: activeProfile.id,
         ai_profile_name: activeProfile.name
       };
-      if (leadData.customer_name && !lead.customer_name) updates.customer_name = leadData.customer_name;
+      if (leadData.customer_name && !isGenericLeadName(leadData.customer_name) && isGenericLeadName(lead.customer_name)) {
+        updates.customer_name = String(leadData.customer_name).trim();
+      }
       if (leadData.business_type) updates.business_type = leadData.business_type;
       if (leadData.service_required) updates.service_required = leadData.service_required;
       if (leadData.requirements) updates.requirements = leadData.requirements;
       if (leadData.budget) updates.budget = leadData.budget;
       if (leadData.timeline) updates.timeline = leadData.timeline;
       if (leadData.urgency) updates.urgency = leadData.urgency;
-      if (leadData.lead_score !== undefined) updates.lead_score = leadData.lead_score;
-      if (leadData.lead_status) updates.lead_status = leadData.lead_status;
+
+      const computedScore = leadData.lead_score !== undefined
+        ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
+        : resolveLegacyScore(lead);
+      const computedTier = getScoreTier(computedScore);
+      updates.lead_score = computedScore;
+      updates.score_tier = computedTier;
+      updates.lead_status = computedTier;
       
-      let newlyHot = false;
-      if (leadData.human_needed || leadData.lead_status === 'HOT') {
+      let newlyHigh = false;
+      if (leadData.human_needed || computedScore >= 75) {
         updates.human_needed = true;
         if (!lead.sales_team_notified) {
           updates.sales_team_notified = true;
-          newlyHot = true;
+          newlyHigh = true;
         }
       }
 
@@ -701,7 +752,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         await db.collection('leads').doc(lead.id).update(updates);
       }
 
-      if (newlyHot) {
+      if (newlyHigh) {
         notifySalesTeam({ ...lead, ...updates }, incomingMessage);
       }
     } catch (err) {
@@ -711,11 +762,11 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
 }
 
 /**
- * Notifies the sales team about a HOT lead.
+ * Notifies the sales team about a High Score (75+) lead.
  */
 function notifySalesTeam(leadData, lastMessage) {
   console.log(`\n=========================================`);
-  console.log(`🔥 HOT OQULIX LEAD 🔥`);
+  console.log(`⭐ HIGH SCORE LEAD (${leadData.lead_score || 0}/100) ⭐`);
   console.log(`=========================================`);
   console.log(`Name: ${leadData.customer_name || 'Unknown'}`);
   console.log(`Phone: ${leadData.phone_number}`);

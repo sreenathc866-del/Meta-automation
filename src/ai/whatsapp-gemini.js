@@ -61,10 +61,10 @@ Communicate like an experienced human salesperson:
 
 # 4. SALES PSYCHOLOGY
 
-Apply professional sales techniques based on customer stage:
-- HOT CUSTOMER (ready to buy, asking about ordering, booking, payment, or immediate start): Help them complete the purchase smoothly without unnecessary extra questions and set human_needed = true.
-- WARM CUSTOMER (interested, comparing options/prices/features): Understand their exact needs, highlight genuine benefits clearly, and build confidence.
-- COLD CUSTOMER (just exploring without clear buying intent): Give helpful, easy-to-digest information and gradually build interest without pressure.
+Apply professional sales techniques based on customer intent score (0-100):
+- HIGH SCORE (75-100 — ready to buy, asking about ordering, booking, payment, callback, or immediate start): Help them complete the purchase smoothly without unnecessary extra questions and set human_needed = true.
+- MEDIUM SCORE (45-74 — interested, comparing options/prices/features, sharing business requirements): Understand their exact needs, highlight genuine benefits clearly, and build confidence.
+- LOW SCORE (0-44 — just saying hi or casually exploring without clear buying intent): Give helpful, easy-to-digest information and gradually build interest without pressure.
 
 # 5. OBJECTION HANDLING
 
@@ -104,7 +104,7 @@ Maintain full context throughout the conversation (customer name, preferred lang
 
 Set human_needed = true and smoothly hand over to our human sales executive when:
 - The customer asks to speak to a human / call them.
-- The customer is ready to purchase/book and needs human confirmation.
+- The customer is ready to purchase/book (score 75+) and needs human confirmation.
 - Negotiation or custom pricing requires management approval.
 - The customer has a complicated complaint.
 - Important product/policy information is missing and you cannot answer confidently.
@@ -133,7 +133,11 @@ function buildCustomerMemoryBlock(lead) {
   if (lead.requirements) lines.push(`- Stated Requirements: ${lead.requirements}`);
   if (lead.budget) lines.push(`- Budget Mentioned: ${lead.budget}`);
   if (lead.timeline) lines.push(`- Timeline Mentioned: ${lead.timeline}`);
-  if (lead.lead_status) lines.push(`- Current Lead Stage: ${lead.lead_status}`);
+  if (lead.lead_score !== undefined && lead.lead_score !== null) {
+    const s = Number(lead.lead_score) || 0;
+    const tier = s >= 75 ? 'HIGH' : (s >= 45 ? 'MEDIUM' : 'LOW');
+    lines.push(`- Current Lead Score: ${s}/100 (${tier})`);
+  }
   if (lead.ad_headline) lines.push(`- Ad They Clicked: ${lead.ad_headline}`);
   if (lines.length === 0) return '';
   return `\nKNOWN CUSTOMER MEMORY (DO NOT RE-ASK THESE):\n${lines.join('\n')}\n`;
@@ -177,10 +181,10 @@ CRITICAL LANGUAGE ENFORCEMENT (HIGHEST PRIORITY):
 
 OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
 - Output ONLY valid JSON matching the schema.
-- HOT (Score 80-100): Customer agrees to start, asks for payment/booking/order steps, asks for a call, or shows strong ready-to-buy signals. Set human_needed = true.
-- WARM (Score 50-79): Customer shares business/product requirements, compares options, asks about pricing/locations/timeline, or shows genuine interest.
-- COLD (Score 20-49): Exploring casually, hesitant, or giving brief/uncertain replies.
-- UNQUALIFIED (Score 0-19): First simple "Hi/Hello" with no details yet, wrong number, or spam.`;
+- Assign an accurate numeric \`lead_score\` from 0 to 100 based on purchase intent:
+  - HIGH SCORE (75-100, score_tier = "HIGH"): Customer agrees to start, asks for payment/booking/order steps, asks for a call, shares ready-to-buy intent, or confirms budget + timeline. Set human_needed = true.
+  - MEDIUM SCORE (45-74, score_tier = "MEDIUM"): Customer shares business/product requirements, compares options, asks about pricing/locations/timeline, or shows genuine interest.
+  - LOW SCORE (0-44, score_tier = "LOW"): First simple "Hi/Hello" with no details yet, casual exploration, hesitant, wrong number, or brief/uncertain reply.`;
 
     // Construct history messages ensuring it alternates correctly and starts with user
     const contents = [];
@@ -231,12 +235,12 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
             budget: { type: "STRING", nullable: true },
             timeline: { type: "STRING", nullable: true },
             urgency: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW", "UNKNOWN"] },
-            lead_score: { type: "INTEGER" },
-            lead_status: { type: "STRING", enum: ["HOT", "WARM", "COLD", "UNQUALIFIED"] },
-            human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, is a HOT ready-to-buy lead, needs management approval/discount, has a complex complaint, or asks for details missing from the knowledge base." },
+            lead_score: { type: "INTEGER", description: "Numeric purchase-intent score from 0 to 100. 75-100 = HIGH, 45-74 = MEDIUM, 0-44 = LOW." },
+            score_tier: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW"] },
+            human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, has a HIGH score (75+) ready-to-buy signal, needs management approval/discount, has a complex complaint, or asks for details missing from the knowledge base." },
             send_sample_photos: { type: "BOOLEAN", description: "True if the customer showed interest, asked for photos, sample work/ad screens, models, or rates where sample photos help build confidence." }
           },
-          required: ["urgency", "lead_score", "lead_status", "human_needed"]
+          required: ["urgency", "lead_score", "score_tier", "human_needed"]
         }
       },
       required: ["detected_language", "response_text", "lead_data"]

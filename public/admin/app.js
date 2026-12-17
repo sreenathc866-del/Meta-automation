@@ -467,9 +467,75 @@ document.addEventListener('DOMContentLoaded', () => {
 
 let currentLeadId = null;
 let isAiPaused = false;
-let currentFilter = 'INBOX'; // 'INBOX' or 'BROADCASTS'
+let currentFilter = 'INBOX'; // 'INBOX', 'UNREAD', 'HIGH', 'NOT_CALLED', 'NOT_TAKEN', 'SPAM', 'BROADCASTS'
 let currentSearchQuery = '';
 let allLeadsCache = [];
+
+// CRM Page State
+let crmFilter = 'ALL'; // 'ALL', 'HIGH', 'MEDIUM', 'LOW', 'NOT_CALLED', 'NOT_TAKEN', 'CALLED', 'SPAM'
+let crmSearchQuery = '';
+let crmSortMode = 'SCORE_DESC'; // 'SCORE_DESC', 'RECENT', 'NEWEST'
+
+// Score System Helpers (75-100 = High, 45-74 = Medium, 0-44 = Low)
+function getLeadScore(lead) {
+    if (!lead) return 0;
+    if (lead.lead_score !== undefined && lead.lead_score !== null && Number.isFinite(Number(lead.lead_score))) {
+        return Math.max(0, Math.min(100, Math.round(Number(lead.lead_score))));
+    }
+    const legacy = String(lead.lead_status || '').toUpperCase();
+    if (legacy === 'HOT' || legacy === 'HIGH') return 85;
+    if (legacy === 'WARM' || legacy === 'MEDIUM') return 55;
+    if (legacy === 'COLD') return 25;
+    return 15;
+}
+
+function getScoreMeta(score) {
+    const s = Math.max(0, Math.min(100, Math.round(Number(score) || 0)));
+    if (s >= 75) {
+        return { score: s, tier: 'HIGH', label: 'High', fullLabel: 'High Score (75+)', badgeClass: 'score-high', isHigh: true };
+    }
+    if (s >= 45) {
+        return { score: s, tier: 'MEDIUM', label: 'Medium', fullLabel: 'Medium (45–74)', badgeClass: 'score-medium', isHigh: false };
+    }
+    return { score: s, tier: 'LOW', label: 'Low', fullLabel: 'Low (0–44)', badgeClass: 'score-low', isHigh: false };
+}
+
+function isLeadSpam(lead) {
+    return Boolean(lead && (lead.is_spam === true || String(lead.lead_status || '').toUpperCase() === 'SPAM'));
+}
+
+function formatLeadScoreBadge(lead) {
+    if (!lead) return '';
+    if (isLeadSpam(lead)) {
+        return `<span class="status-badge SPAM">🚫 SPAM</span>`;
+    }
+    if (lead.lead_status === 'BROADCAST' && !lead.last_message_sender) {
+        return `<span class="status-badge BROADCAST">📣 Broadcast</span>`;
+    }
+    const meta = getScoreMeta(getLeadScore(lead));
+    return `<span class="status-badge ${meta.badgeClass}">${meta.isHigh ? '⭐ ' : ''}${meta.score} · ${meta.label}</span>`;
+}
+
+function escapeHtmlSafe(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatDisplayPhone(raw) {
+    if (!raw) return '-';
+    const digits = String(raw).replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) {
+        return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
+    }
+    if (digits.length === 10) {
+        return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+    }
+    return digits ? `+${digits}` : String(raw);
+}
 
 const WA_AVATAR_COLORS = ['#00a884', '#0284c7', '#7c3aed', '#d97706', '#db2777', '#059669', '#4f46e5', '#0d9488'];
 
@@ -495,7 +561,7 @@ function setFilter(filterType) {
     const btnMap = {
         INBOX: 'filter-inbox-btn',
         UNREAD: 'filter-unread-btn',
-        HOT: 'filter-hot-btn',
+        HIGH: 'filter-high-btn',
         NOT_CALLED: 'filter-not-called-btn',
         NOT_TAKEN: 'filter-not-taken-btn',
         SPAM: 'filter-spam-btn',
@@ -519,9 +585,30 @@ async function fetchLeads(silent = false) {
         if (!response.ok) throw new Error('Failed to fetch leads');
         allLeadsCache = await response.json();
         renderLeads();
+        renderCrmPanel();
         
-        // If a lead is currently selected, refresh its conversation in the background
+        // If a lead is currently selected, refresh its conversation and live score/name header
         if (currentLeadId) {
+            const activeLead = allLeadsCache.find(l => l.id === currentLeadId);
+            if (activeLead) {
+                const detailName = document.getElementById('detail-name');
+                if (detailName) detailName.innerText = activeLead.customer_name || 'Unknown User';
+                const drawerScore = document.getElementById('drawer-score');
+                if (drawerScore) {
+                    const meta = getScoreMeta(getLeadScore(activeLead));
+                    drawerScore.innerText = `${meta.score}/100 (${meta.fullLabel})`;
+                }
+                const detailBadges = document.getElementById('detail-badges');
+                if (detailBadges) {
+                    const callStatus = activeLead.call_status || (activeLead.called === true ? 'CALLED' : 'NOT_CALLED');
+                    const calledHeaderBadge = callStatus === 'CALLED'
+                        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+                        : (callStatus === 'NOT_TAKEN'
+                            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
+                            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
+                    detailBadges.innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(activeLead)}`;
+                }
+            }
             refreshActiveConversation();
         }
     } catch (error) {
@@ -623,13 +710,14 @@ function renderLeads() {
     const listEl = document.getElementById('leads-list');
     listEl.innerHTML = '';
     
-    let hotCount = 0;
+    let highScoreCount = 0;
     let broadcastCount = 0;
     let totalInboxUnread = 0;
     let unreadChatsCount = 0;
     
     allLeadsCache.forEach(lead => {
-        if (lead.lead_status === 'HOT') hotCount++;
+        const score = getLeadScore(lead);
+        if (score >= 75 && !isLeadSpam(lead) && lead.lead_status !== 'BROADCAST') highScoreCount++;
         if (lead.lead_status === 'BROADCAST') broadcastCount++;
         if (lead.lead_status !== 'BROADCAST') {
             const u = Number(lead.unread_count || 0);
@@ -655,8 +743,8 @@ function renderLeads() {
         leadsToRender = allLeadsCache.filter(l => l.lead_status !== 'BROADCAST');
         if (currentFilter === 'UNREAD') {
             leadsToRender = leadsToRender.filter(l => Number(l.unread_count || 0) > 0);
-        } else if (currentFilter === 'HOT') {
-            leadsToRender = leadsToRender.filter(l => l.lead_status === 'HOT');
+        } else if (currentFilter === 'HIGH') {
+            leadsToRender = leadsToRender.filter(l => getLeadScore(l) >= 75 && !isLeadSpam(l));
         } else if (currentFilter === 'NOT_CALLED') {
             leadsToRender = leadsToRender.filter(l => {
                 const cs = l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED');
@@ -665,7 +753,7 @@ function renderLeads() {
         } else if (currentFilter === 'NOT_TAKEN') {
             leadsToRender = leadsToRender.filter(l => l.call_status === 'NOT_TAKEN');
         } else if (currentFilter === 'SPAM') {
-            leadsToRender = leadsToRender.filter(l => l.lead_status === 'SPAM' || l.is_spam === true);
+            leadsToRender = leadsToRender.filter(l => isLeadSpam(l));
         }
     }
 
@@ -701,7 +789,7 @@ function renderLeads() {
         const previewTick = lead.last_message && lead.last_message_sender !== 'customer'
             ? `<span style="color: #53bdeb; font-size: 0.78rem; margin-right: 3px;">✓✓</span>`
             : '';
-        const msgText = lead.last_message || '';
+        const msgText = escapeHtmlSafe(lead.last_message || '');
         
         // Check call status ('CALLED', 'NOT_TAKEN', 'NOT_CALLED')
         const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
@@ -716,7 +804,7 @@ function renderLeads() {
             <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
                     <span class="lead-name" style="font-weight: ${unreadCount > 0 ? '700' : '600'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        ${lead.customer_name || lead.phone_number || 'Unknown User'}
+                        ${escapeHtmlSafe(lead.customer_name || lead.phone_number || 'Unknown User')}
                     </span>
                     <span style="font-size: 0.72rem; color: ${unreadCount > 0 ? '#00a884' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '600' : '400'}; white-space: nowrap; flex-shrink: 0;">${timeStr}</span>
                 </div>
@@ -728,15 +816,17 @@ function renderLeads() {
                 </div>
                 <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px;">
                     ${calledBadgeHtml}
-                    <span class="status-badge ${lead.lead_status}">${lead.lead_status === 'SPAM' ? '🚫 SPAM' : lead.lead_status}</span>
+                    ${formatLeadScoreBadge(lead)}
                 </div>
             </div>
         `;
         listEl.appendChild(card);
     });
 
-    document.getElementById('total-count').innerText = allLeadsCache.length;
-    document.getElementById('hot-count').innerText = hotCount;
+    const totalEl = document.getElementById('total-count');
+    if (totalEl) totalEl.innerText = allLeadsCache.length;
+    const highEl = document.getElementById('high-score-count');
+    if (highEl) highEl.innerText = highScoreCount;
     
     // Update Inbox Unread Badge
     const inboxBadge = document.getElementById('unread-inbox-badge');
@@ -768,6 +858,7 @@ function switchMainPanel(panelName) {
     const bulkPanel = document.getElementById('bulk-panel');
     const adsPanel = document.getElementById('ads-panel');
     const aiTrainingPanel = document.getElementById('ai-training-panel');
+    const crmPanel = document.getElementById('crm-panel');
 
     const isMobile = window.innerWidth <= 768;
 
@@ -777,9 +868,14 @@ function switchMainPanel(panelName) {
     if (bulkPanel) bulkPanel.style.setProperty('display', panelName === 'bulk' ? 'flex' : 'none', 'important');
     if (adsPanel) adsPanel.style.setProperty('display', panelName === 'ads' ? 'flex' : 'none', 'important');
     if (aiTrainingPanel) aiTrainingPanel.style.setProperty('display', panelName === 'ai-training' ? 'flex' : 'none', 'important');
+    if (crmPanel) crmPanel.style.setProperty('display', panelName === 'crm' ? 'flex' : 'none', 'important');
 
-    // Toggle body class so mobile hides the top navbar when viewing a chat, bulk, ads, or ai-training panel
-    if (panelName === 'detail' || panelName === 'bulk' || panelName === 'ads' || panelName === 'ai-training') {
+    // Toggle full-screen mode (hides left Chats sidebar completely when viewing CRM, Meta Ads, AI Training, or Bulk Send)
+    const isFullScreenPanel = (panelName === 'crm' || panelName === 'ads' || panelName === 'ai-training' || panelName === 'bulk');
+    document.body.classList.toggle('crm-full-view', isFullScreenPanel);
+
+    // Toggle body class so mobile hides the top navbar when viewing a chat, bulk, ads, crm, or ai-training panel
+    if (panelName === 'detail' || panelName === 'bulk' || panelName === 'ads' || panelName === 'ai-training' || panelName === 'crm') {
         document.body.classList.add('in-chat-view');
     } else {
         document.body.classList.remove('in-chat-view');
@@ -911,7 +1007,7 @@ async function loadLeadDetail(lead) {
         : (callStatus === 'NOT_TAKEN'
             ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
             : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
-    document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} <span class="status-badge ${lead.lead_status}">${lead.lead_status}</span>`;
+    document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
     
     // Update menu text & icon for called status
     updateMenuCalledState(isLeadCalled);
@@ -931,7 +1027,8 @@ async function loadLeadDetail(lead) {
     document.getElementById('drawer-service').innerText = lead.service_required || '-';
     document.getElementById('drawer-timeline').innerText = lead.timeline || '-';
     document.getElementById('drawer-budget').innerText = lead.budget || '-';
-    document.getElementById('drawer-score').innerText = `${lead.lead_score || 0}/100`;
+    const leadScoreMeta = getScoreMeta(getLeadScore(lead));
+    document.getElementById('drawer-score').innerText = `${leadScoreMeta.score}/100 (${leadScoreMeta.fullLabel})`;
     document.getElementById('drawer-requirements').innerText = lead.requirements || 'No specific requirements extracted yet.';
 
     // Fetch conversation
@@ -1174,13 +1271,15 @@ async function toggleCurrentLeadCalled() {
         if (resData.success) {
             if (currentLead) {
                 currentLead.called = resData.called;
+                currentLead.call_status = resData.call_status || (resData.called ? 'CALLED' : 'NOT_CALLED');
                 currentLead.called_at = resData.called ? new Date().toISOString() : null;
             }
             renderLeads();
+            renderCrmPanel();
             const calledHeaderBadge = resData.called 
                 ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>` 
                 : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`;
-            document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} <span class="status-badge ${currentLead.lead_status}">${currentLead.lead_status}</span>`;
+            document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(currentLead)}`;
             updateMenuCalledState(resData.called);
         }
     } catch (e) {
@@ -2495,8 +2594,7 @@ function applyMetaMinBudget(minPaise) {
     if (minInfo) minInfo.innerText = `ℹ️ ₹${metaMinDailyBudget}.00 is Meta's minimum daily budget for your ad account.`;
 }
 
-function onBudgetChange(val) {
-    const num = Math.max(metaMinDailyBudget, Math.round(Number(val) || metaMinDailyBudget));
+function onBudgetChange(val, source = 'slider') {
     const budgetSlider = document.getElementById('camp-budget-slider');
     const budgetInput = document.getElementById('camp-budget');
     const budgetDisplay = document.getElementById('budget-display');
@@ -2504,16 +2602,38 @@ function onBudgetChange(val) {
     const summaryGst = document.getElementById('summary-gst');
     const summaryTotal = document.getElementById('summary-total');
 
-    if (budgetSlider && budgetSlider.value != num) budgetSlider.value = num;
-    if (budgetInput && budgetInput.value != num) budgetInput.value = num;
-    if (budgetDisplay) budgetDisplay.innerText = num;
+    const rawStr = String(val ?? '').trim();
+    const parsed = rawStr === '' ? 0 : Math.max(0, Math.round(Number(rawStr) || 0));
 
-    const gst = Math.round(num * 0.18 * 100) / 100;
-    const total = Math.round((num + gst) * 100) / 100;
+    // When typing in the custom input, NEVER overwrite the input value mid-typing
+    const displayNum = source === 'input'
+        ? parsed
+        : Math.max(metaMinDailyBudget, parsed || metaMinDailyBudget);
 
-    if (summaryBudget) summaryBudget.innerText = num.toFixed(2);
+    if (budgetSlider) {
+        const sliderVal = Math.min(Number(budgetSlider.max || 10000), Math.max(metaMinDailyBudget, displayNum));
+        if (source !== 'slider') budgetSlider.value = sliderVal;
+    }
+    if (budgetInput && source !== 'input') {
+        budgetInput.value = displayNum;
+    }
+    if (budgetDisplay) budgetDisplay.innerText = displayNum;
+
+    const gst = Math.round(displayNum * 0.18 * 100) / 100;
+    const total = Math.round((displayNum + gst) * 100) / 100;
+
+    if (summaryBudget) summaryBudget.innerText = displayNum.toFixed(2);
     if (summaryGst) summaryGst.innerText = gst.toFixed(2);
     if (summaryTotal) summaryTotal.innerText = total.toFixed(2);
+}
+
+function enforceMinBudget() {
+    const budgetInput = document.getElementById('camp-budget');
+    if (!budgetInput) return;
+    const raw = String(budgetInput.value ?? '').trim();
+    const parsed = Math.round(Number(raw) || 0);
+    const clamped = Math.max(metaMinDailyBudget, parsed);
+    onBudgetChange(clamped, 'blur');
 }
 
 async function runAiGeneration() {
@@ -2596,7 +2716,7 @@ function renderAiVariations(variations) {
 
 function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
-    const headline = document.getElementById('camp-headline').value || 'Chat with Street Talks';
+    const headline = document.getElementById('camp-headline').value || `Chat with ${appBrandName}`;
     const description = document.getElementById('camp-description').value || 'Instant responses on WhatsApp';
     const imageUrl = uploadedAdImagePublicUrl || document.getElementById('camp-image-url').value;
 
@@ -2653,7 +2773,8 @@ async function saveCampaignDraft() {
     const imageUrl = uploadedAdImagePublicUrl || document.getElementById('camp-image-url').value;
     const destinationType = document.getElementById('camp-destination').value;
     const placements = document.getElementById('camp-placements').value;
-    const dailyBudget = document.getElementById('camp-budget').value || '500';
+    const rawBudget = Math.round(Number(document.getElementById('camp-budget').value) || 0);
+    const dailyBudget = String(Math.max(metaMinDailyBudget, rawBudget));
     const locationsInput = (document.getElementById('camp-locations')?.value || 'India').trim();
     const ageMin = parseInt(document.getElementById('camp-age-min').value) || 18;
     const ageMax = parseInt(document.getElementById('camp-age-max').value) || 65;
@@ -3088,11 +3209,7 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
     }
 
     // Sort leads by ranking / score descending
-    const sortedLeads = filteredLeads.sort((a, b) => {
-        const scoreA = Number(a.lead_score || (a.lead_status === 'HOT' ? 95 : (a.lead_status === 'WARM' ? 65 : 20)));
-        const scoreB = Number(b.lead_score || (b.lead_status === 'HOT' ? 95 : (b.lead_status === 'WARM' ? 65 : 20)));
-        return scoreB - scoreA;
-    });
+    const sortedLeads = filteredLeads.sort((a, b) => getLeadScore(b) - getLeadScore(a));
 
     // Helper to format clean phone number without scientific notation (e.g. +91 94970 34866)
     const formatPhoneNumber = (raw) => {
@@ -3109,25 +3226,26 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
     const headers = [
         'Rank',
         'Lead Score',
-        'Category / Status',
+        'Score Tier',
         'Customer Name',
         'Phone Number',
         'Business Type',
         'Service Required',
-        'Urgency',
+        'Call Status',
         'Budget',
         'Date Added'
     ];
 
     const dataRows = sortedLeads.map((lead, index) => {
         const rank = index + 1;
-        const score = lead.lead_score !== undefined ? lead.lead_score : (lead.lead_status === 'HOT' ? 95 : (lead.lead_status === 'WARM' ? 65 : 20));
-        const status = lead.lead_status || 'UNQUALIFIED';
+        const score = getLeadScore(lead);
+        const meta = getScoreMeta(score);
+        const tierLabel = isLeadSpam(lead) ? 'SPAM' : meta.fullLabel;
         const name = lead.customer_name || 'Unknown';
         const phone = formatPhoneNumber(lead.phone_number);
         const business = lead.business_type || 'N/A';
-        const service = lead.service_required || 'In-Auto Advertising';
-        const urgency = lead.urgency || 'MEDIUM';
+        const service = lead.service_required || 'N/A';
+        const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
         const budget = lead.budget || 'N/A';
         const dateAdded = lead.created_at ? new Date(lead.created_at).toLocaleString('en-IN', {
             year: 'numeric',
@@ -3142,21 +3260,22 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
         return [
             rank,
             score,
-            status,
+            tierLabel,
             name,
             phone,
             business,
             service,
-            urgency,
+            callStatus,
             budget,
             dateAdded
         ];
     });
 
     const dateStr = new Date().toISOString().slice(0, 10);
+    const brandSlug = String(appBrandName || 'CRM').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'CRM';
     const safePrefix = filterType === 'ALL'
-        ? 'StreetTalks_All_Leads'
-        : `StreetTalks_${String(filterLabel || filterType).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`;
+        ? `${brandSlug}_All_Leads`
+        : `${brandSlug}_${String(filterLabel || filterType).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`;
     const fileName = `${safePrefix}_${dateStr}.xlsx`;
 
     // If XLSX library is loaded, generate a real formatted .xlsx workbook
@@ -3193,11 +3312,11 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
             }
         }
 
-        // 2. Style Data Rows & Highlight HOT leads in Red
+        // 2. Style Data Rows & Highlight High Score (75+) leads
         for (let R = range.s.r + 1; R <= range.e.r; ++R) {
             const rowIndex = R - 1; // index in dataRows
             const leadData = sortedLeads[rowIndex];
-            const isHot = (leadData && (leadData.lead_status === 'HOT' || leadData.lead_score >= 80));
+            const isHighScore = Boolean(leadData && getLeadScore(leadData) >= 75 && !isLeadSpam(leadData));
 
             // Ensure Phone Number column (index 4 / E) is explicitly treated as plain text strings
             const phoneCellAddress = XLSX.utils.encode_cell({ r: R, c: 4 });
@@ -3210,16 +3329,16 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
                 const cellAddress = XLSX.utils.encode_cell({ r: R, c: C });
                 if (!ws[cellAddress]) continue;
 
-                if (isHot) {
-                    // Highlight HOT leads with soft light-red background and vivid red bold text
+                if (isHighScore) {
+                    // Highlight High Score (75+) leads in clean emerald tint
                     ws[cellAddress].s = {
-                        fill: { fgColor: { rgb: "FEE2E2" } }, // Light red fill
-                        font: { color: { rgb: "DC2626" }, bold: (C === 2 || C === 3) }, // Red text, bold on status/name
+                        fill: { fgColor: { rgb: "DCFCE7" } },
+                        font: { color: { rgb: "15803D" }, bold: (C === 1 || C === 2 || C === 3) },
                         border: {
-                            top: { style: "thin", color: { rgb: "FCA5A5" } },
-                            bottom: { style: "thin", color: { rgb: "FCA5A5" } },
-                            left: { style: "thin", color: { rgb: "FCA5A5" } },
-                            right: { style: "thin", color: { rgb: "FCA5A5" } }
+                            top: { style: "thin", color: { rgb: "86EFAC" } },
+                            bottom: { style: "thin", color: { rgb: "86EFAC" } },
+                            left: { style: "thin", color: { rgb: "86EFAC" } },
+                            right: { style: "thin", color: { rgb: "86EFAC" } }
                         }
                     };
                 } else {
@@ -3251,7 +3370,8 @@ function exportLeadsToExcel(filterType = 'ALL', filterLabel = 'Customer_Rankings
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.setAttribute('href', url);
-        link.setAttribute('download', `StreetTalks_Customer_Rankings_${dateStr}.csv`);
+        const csvBrandSlug = String(appBrandName || 'CRM').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'CRM';
+        link.setAttribute('download', `${csvBrandSlug}_Customer_Rankings_${dateStr}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -3346,7 +3466,7 @@ function renderAiProfiles() {
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                 <div>
                     <div style="font-weight:700;font-size:0.95rem;color:var(--text-primary);">${p.name}</div>
-                    <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px;">📄 File: <code>${p.fileName}</code></div>
+                    <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px;">📄 File: <code>${p.fileName}</code>${Array.isArray(p.sampleImages) && p.sampleImages.length > 0 ? ` &nbsp;•&nbsp; 📷 ${p.sampleImages.length} photo${p.sampleImages.length === 1 ? '' : 's'}` : ''}</div>
                     ${p.description ? `<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px;">${p.description}</div>` : ''}
                 </div>
                 <span style="font-size:0.72rem;font-weight:700;padding:3px 8px;border-radius:12px;white-space:nowrap;background:${isActive ? '#dcfce7' : '#fef3c7'};color:${isActive ? '#15803d' : '#b45309'};">
@@ -3366,6 +3486,109 @@ function renderAiProfiles() {
     });
 }
 
+function getEditorSampleImages() {
+    const el = document.getElementById('ai-prof-sample-images');
+    if (!el || !el.value) return [];
+    try {
+        const parsed = JSON.parse(el.value);
+        return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function setEditorSampleImages(urls) {
+    const clean = Array.isArray(urls) ? urls.filter(Boolean) : [];
+    const el = document.getElementById('ai-prof-sample-images');
+    if (el) el.value = JSON.stringify(clean);
+    renderAiProfileSampleGallery();
+}
+
+function renderAiProfileSampleGallery() {
+    const gallery = document.getElementById('ai-prof-sample-gallery');
+    const countEl = document.getElementById('ai-prof-photos-count');
+    const urls = getEditorSampleImages();
+
+    if (countEl) {
+        countEl.innerText = `${urls.length} ${urls.length === 1 ? 'photo' : 'photos'} added`;
+    }
+    if (!gallery) return;
+
+    if (urls.length === 0) {
+        gallery.innerHTML = '';
+        return;
+    }
+
+    gallery.innerHTML = urls.map((url, idx) => `
+        <div style="position: relative; width: 76px; height: 76px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border-color); background: var(--bg-surface); flex-shrink: 0;">
+            <img src="${escapeHtmlSafe(url)}" alt="Sample ${idx + 1}" style="width: 100%; height: 100%; object-fit: cover; display: block;">
+            <button type="button" onclick="removeAiProfileSamplePhoto(${idx})" title="Remove photo" style="position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; border: none; background: rgba(239, 68, 68, 0.92); color: #ffffff; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1;">✕</button>
+        </div>
+    `).join('');
+}
+
+async function uploadAiProfileSamplePhotos(event) {
+    const input = event.target;
+    const files = Array.from(input?.files || []);
+    if (files.length === 0) return;
+
+    const btn = document.getElementById('ai-prof-add-photos-btn');
+    const statusEl = document.getElementById('ai-prof-photos-status');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'Uploading...';
+    }
+    if (statusEl) {
+        statusEl.style.color = '#2563eb';
+        statusEl.innerText = `Uploading ${files.length} photo${files.length === 1 ? '' : 's'}...`;
+    }
+
+    try {
+        const formData = new FormData();
+        files.forEach((f) => formData.append('photos', f));
+        const res = await fetch('/api/admin/ai-profiles/upload-photos', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Upload failed');
+
+        const existing = getEditorSampleImages();
+        const combined = [...existing, ...(data.urls || [])];
+        setEditorSampleImages(combined);
+        const checkbox = document.getElementById('ai-prof-photos');
+        if (checkbox && combined.length > 0) checkbox.checked = true;
+
+        if (statusEl) {
+            statusEl.style.color = '#00a884';
+            statusEl.innerText = `✓ Added ${data.urls.length} photo${data.urls.length === 1 ? '' : 's'} (click Save File to apply)`;
+        }
+    } catch (err) {
+        console.error('Sample photo upload error:', err);
+        if (statusEl) {
+            statusEl.style.color = '#ef4444';
+            statusEl.innerText = 'Upload failed: ' + err.message;
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = '📷 Add Photos';
+        }
+        if (input) input.value = '';
+    }
+}
+
+function removeAiProfileSamplePhoto(index) {
+    const urls = getEditorSampleImages();
+    urls.splice(index, 1);
+    setEditorSampleImages(urls);
+    const statusEl = document.getElementById('ai-prof-photos-status');
+    if (statusEl) {
+        statusEl.style.color = 'var(--text-secondary)';
+        statusEl.innerText = 'Photo removed (click Save File to apply)';
+    }
+}
+
 function editAiProfile(profileId) {
     const p = aiProfilesCache.find(item => item.id === profileId);
     if (!p) return;
@@ -3375,7 +3598,9 @@ function editAiProfile(profileId) {
     document.getElementById('ai-prof-business').value = p.businessName || '';
     document.getElementById('ai-prof-desc').value = p.description || '';
     document.getElementById('ai-prof-photos').checked = Boolean(p.sendSamplePhotos);
-    document.getElementById('ai-prof-sample-images').value = JSON.stringify(p.sampleImages || []);
+    setEditorSampleImages(p.sampleImages || []);
+    const statusEl = document.getElementById('ai-prof-photos-status');
+    if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = p.instructions || '';
 }
 
@@ -3386,7 +3611,9 @@ function startNewAiProfile() {
     document.getElementById('ai-prof-business').value = '';
     document.getElementById('ai-prof-desc').value = '';
     document.getElementById('ai-prof-photos').checked = false;
-    document.getElementById('ai-prof-sample-images').value = '[]';
+    setEditorSampleImages([]);
+    const statusEl = document.getElementById('ai-prof-photos-status');
+    if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = `You are a real, skilled human sales consultant chatting on WhatsApp.
 Keep messages short (1 to 3 sentences), friendly, and natural.
 Match the customer's language (English or Malayalam/Manglish).
@@ -3398,7 +3625,7 @@ YOUR SERVICE / PRODUCT:
 
 PRICING & CLOSING:
 - Share pricing only when they ask.
-- When they are ready to start, mark as HOT.`;
+- When they are ready to start, give a score of 75-100 (High Score).`;
 }
 
 async function generateAiTraining() {
@@ -3444,7 +3671,7 @@ async function generateAiTraining() {
         document.getElementById('ai-prof-business').value = g.businessName || '';
         document.getElementById('ai-prof-desc').value = g.description || '';
         document.getElementById('ai-prof-instructions').value = g.instructions || '';
-        document.getElementById('ai-prof-sample-images').value = JSON.stringify(uploadedUrls);
+        setEditorSampleImages(uploadedUrls);
         document.getElementById('ai-prof-photos').checked = uploadedUrls.length > 0;
 
         alert('AI training generated! Review it on the right and click "Save & Activate" to save it to its own file.');
@@ -3671,6 +3898,7 @@ async function setLeadCallStatus(status) {
                 currentLead.called_at = resData.called ? new Date().toISOString() : null;
             }
             renderLeads();
+            renderCrmPanel();
             const cs = resData.call_status;
             const calledHeaderBadge = cs === 'CALLED'
                 ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
@@ -3679,7 +3907,7 @@ async function setLeadCallStatus(status) {
                     : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
             const detailBadges = document.getElementById('detail-badges');
             if (detailBadges && currentLead) {
-                detailBadges.innerHTML = `${calledHeaderBadge} <span class="status-badge ${currentLead.lead_status}">${currentLead.lead_status}</span>`;
+                detailBadges.innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(currentLead)}`;
             }
             updateMenuCalledState(resData.called);
         }
@@ -4363,6 +4591,539 @@ if (document.readyState === 'loading') {
     initNotificationButton();
 }
 
+// ============================================
+// CRM Leads Dashboard Panel Logic (Live Auto-Sync)
+// ============================================
+function toggleCrmPanel() {
+    const panel = document.getElementById('crm-panel');
+    if (!panel) return;
+    const isVisible = panel.style.display === 'flex' ||
+        (window.getComputedStyle(panel).display !== 'none' && panel.style.display !== 'none');
+    if (isVisible) {
+        hideCrmPanel();
+    } else {
+        showCrmPanel();
+    }
+}
+
+function showCrmPanel(initialFilter) {
+    if (initialFilter) {
+        setCrmFilter(initialFilter, true);
+    }
+    switchMainPanel('crm');
+    renderCrmPanel();
+    fetchLeads(true);
+}
+
+function hideCrmPanel() {
+    if (currentLeadId) {
+        switchMainPanel('detail');
+    } else {
+        switchMainPanel('empty');
+    }
+}
+
+function setCrmFilter(filterType, skipRender = false) {
+    crmFilter = filterType || 'ALL';
+    const keys = ['ALL', 'HIGH', 'MEDIUM', 'LOW', 'NOT_CALLED', 'NOT_TAKEN', 'CALLED', 'SPAM'];
+    keys.forEach((k) => {
+        const chip = document.getElementById(`crm-chip-${k}`);
+        if (chip) chip.classList.toggle('active', k === crmFilter);
+    });
+    if (!skipRender) renderCrmPanel();
+}
+
+function onCrmSearchInput(val) {
+    crmSearchQuery = (val || '').trim();
+    const clearBtn = document.getElementById('crm-search-clear');
+    if (clearBtn) clearBtn.style.display = crmSearchQuery ? 'inline-flex' : 'none';
+    renderCrmPanel();
+}
+
+function clearCrmSearch() {
+    crmSearchQuery = '';
+    const input = document.getElementById('crm-search-input');
+    const clearBtn = document.getElementById('crm-search-clear');
+    if (input) input.value = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderCrmPanel();
+}
+
+function onCrmSortChange(val) {
+    crmSortMode = val || 'SCORE_DESC';
+    renderCrmPanel();
+}
+
+function renderCrmPanel() {
+    const tbody = document.getElementById('crm-table-body');
+    const mobileList = document.getElementById('crm-mobile-list');
+    if (!tbody || !mobileList) return;
+
+    const leads = Array.isArray(allLeadsCache) ? allLeadsCache : [];
+
+    // 1. Live summary stats across all leads
+    let highCount = 0;
+    let mediumCount = 0;
+    let lowCount = 0;
+    let notCalledCount = 0;
+
+    leads.forEach((lead) => {
+        const score = getLeadScore(lead);
+        const spam = isLeadSpam(lead);
+        if (!spam) {
+            if (score >= 75) highCount++;
+            else if (score >= 45) mediumCount++;
+            else lowCount++;
+        }
+        const cs = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+        if (cs === 'NOT_CALLED' && !spam) notCalledCount++;
+    });
+
+    const setStat = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = val;
+    };
+    setStat('crm-stat-total', leads.length);
+    setStat('crm-stat-high', highCount);
+    setStat('crm-stat-medium', mediumCount);
+    setStat('crm-stat-low', lowCount);
+    setStat('crm-stat-notcalled', notCalledCount);
+
+    // 2. Filter leads
+    let filtered = [...leads];
+    if (crmFilter === 'HIGH') {
+        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) >= 75);
+    } else if (crmFilter === 'MEDIUM') {
+        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) >= 45 && getLeadScore(l) < 75);
+    } else if (crmFilter === 'LOW') {
+        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) < 45);
+    } else if (crmFilter === 'NOT_CALLED') {
+        filtered = filtered.filter((l) => (l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED')) === 'NOT_CALLED');
+    } else if (crmFilter === 'NOT_TAKEN') {
+        filtered = filtered.filter((l) => l.call_status === 'NOT_TAKEN');
+    } else if (crmFilter === 'CALLED') {
+        filtered = filtered.filter((l) => (l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED')) === 'CALLED');
+    } else if (crmFilter === 'SPAM') {
+        filtered = filtered.filter((l) => isLeadSpam(l));
+    }
+
+    if (crmSearchQuery) {
+        const q = crmSearchQuery.toLowerCase();
+        filtered = filtered.filter((l) => {
+            const hay = `${l.customer_name || ''} ${l.phone_number || ''} ${l.email || ''} ${l.location || ''} ${l.business_type || ''} ${l.service_required || ''} ${l.budget || ''} ${l.timeline || ''} ${l.source || ''} ${l.last_message || ''} ${l.crm_notes || ''}`.toLowerCase();
+            return hay.includes(q);
+        });
+    }
+
+    // 3. Sort leads
+    filtered.sort((a, b) => {
+        if (crmSortMode === 'RECENT') {
+            return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+        }
+        if (crmSortMode === 'NEWEST') {
+            return new Date(b.created_at || b.updated_at || 0) - new Date(a.created_at || a.updated_at || 0);
+        }
+        // Default: SCORE_DESC (tie-break by latest activity)
+        const diff = getLeadScore(b) - getLeadScore(a);
+        if (diff !== 0) return diff;
+        return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+    });
+
+    const showingEl = document.getElementById('crm-showing-count');
+    if (showingEl) {
+        showingEl.innerText = `${filtered.length} ${filtered.length === 1 ? 'Lead' : 'Leads'}`;
+    }
+
+    // Preserve scroll position across silent 3-second refreshes
+    const crmPanel = document.getElementById('crm-panel');
+    const prevPanelScroll = crmPanel ? crmPanel.scrollTop : 0;
+
+    if (filtered.length === 0) {
+        const emptyMsg = leads.length === 0
+            ? 'No leads yet. New WhatsApp messages automatically save Name, Number & Score here!'
+            : 'No leads match your current filter or search.';
+        tbody.innerHTML = `<tr><td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">${emptyMsg}</td></tr>`;
+        mobileList.innerHTML = `<div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.9rem;">${emptyMsg}</div>`;
+        return;
+    }
+
+    const rowsHtml = [];
+    const cardsHtml = [];
+
+    filtered.forEach((lead) => {
+        const score = getLeadScore(lead);
+        const meta = getScoreMeta(score);
+        const spam = isLeadSpam(lead);
+        const avatar = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
+        const safeName = escapeHtmlSafe(lead.customer_name || 'Unknown User');
+        const displayPhone = formatDisplayPhone(lead.phone_number);
+        const cleanTel = String(lead.phone_number || '').replace(/[^\d+]/g, '');
+        const safeId = escapeHtmlSafe(lead.id);
+        const timeStr = formatWhatsAppListDate(lead.updated_at || lead.created_at || Date.now());
+        const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+        const callSelectClass = callStatus === 'CALLED'
+            ? 'is-called'
+            : (callStatus === 'NOT_TAKEN' ? 'is-nottaken' : 'is-notcalled');
+
+        const detailTags = [];
+        if (lead.business_type) detailTags.push(`🏢 ${escapeHtmlSafe(lead.business_type)}`);
+        if (lead.service_required) detailTags.push(`🛠️ ${escapeHtmlSafe(lead.service_required)}`);
+        if (lead.budget) detailTags.push(`💰 ${escapeHtmlSafe(lead.budget)}`);
+        if (lead.timeline) detailTags.push(`⏱️ ${escapeHtmlSafe(lead.timeline)}`);
+        if (lead.location) detailTags.push(`📍 ${escapeHtmlSafe(lead.location)}`);
+        const tagsHtml = detailTags.length > 0
+            ? `<div style="font-size: 0.75rem; font-weight: 600; color: var(--text-primary); margin-bottom: 3px;">${detailTags.join(' &nbsp;•&nbsp; ')}</div>`
+            : '';
+        const contactMetaHtml = lead.email
+            ? `<div style="font-size: 0.73rem; color: var(--text-secondary);">✉️ ${escapeHtmlSafe(lead.email)}</div>`
+            : '';
+        const lastMsgHtml = lead.last_message
+            ? `<div style="font-size: 0.78rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px;" title="${escapeHtmlSafe(lead.last_message)}">${escapeHtmlSafe(lead.last_message)}</div>`
+            : `<div style="font-size: 0.76rem; color: var(--text-secondary); opacity: 0.7;">No messages yet</div>`;
+        const notesHtml = lead.crm_notes
+            ? `<div style="font-size: 0.73rem; color: #0284c7; margin-top: 2px;">📝 ${escapeHtmlSafe(lead.crm_notes)}</div>`
+            : '';
+
+        const sourceLabels = {
+            META_CTWA_AD: 'Meta Ad',
+            META_LEAD_AD: 'Meta Lead Ad',
+            META_AD: 'Meta Ad',
+            MANUAL: 'Manual',
+            PHONE_CALL: 'Phone Call',
+            WALK_IN: 'Walk-In',
+            REFERRAL: 'Referral',
+            WEBSITE: 'Website',
+            WHATSAPP: 'WhatsApp',
+            ORGANIC_WHATSAPP: 'WhatsApp'
+        };
+        const srcText = sourceLabels[String(lead.source || '').toUpperCase()] || '';
+        const sourcePill = srcText
+            ? `<span style="font-size: 0.65rem; background: rgba(37, 99, 235, 0.12); color: #2563eb; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtmlSafe(srcText)}</span>`
+            : '';
+        const unreadDot = Number(lead.unread_count || 0) > 0
+            ? `<span style="background: #25d366; color: #fff; font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">${lead.unread_count} new</span>`
+            : '';
+
+        const rowClass = !spam && meta.isHigh ? 'crm-row-high' : '';
+        const scoreBlockHtml = spam
+            ? `<span class="status-badge SPAM">🚫 SPAM</span>`
+            : `<div class="crm-score-wrap">
+                    <div class="crm-score-top">
+                        <span class="crm-score-num ${meta.badgeClass}">${meta.score}<span style="font-size: 0.72rem; font-weight: 600; opacity: 0.7;">/100</span></span>
+                        <span class="status-badge ${meta.badgeClass}">${meta.isHigh ? '⭐ High' : meta.label}</span>
+                    </div>
+                    <div class="crm-score-track">
+                        <div class="crm-score-fill ${meta.badgeClass}" style="width: ${meta.score}%;"></div>
+                    </div>
+               </div>`;
+
+        const callSelectHtml = `
+            <select class="crm-call-select ${callSelectClass}" onchange="updateCrmCallStatus('${safeId}', this.value)">
+                <option value="NOT_CALLED" ${callStatus === 'NOT_CALLED' ? 'selected' : ''}>Not Called</option>
+                <option value="CALLED" ${callStatus === 'CALLED' ? 'selected' : ''}>✓ Called</option>
+                <option value="NOT_TAKEN" ${callStatus === 'NOT_TAKEN' ? 'selected' : ''}>📵 Not Taken</option>
+            </select>
+        `;
+
+        rowsHtml.push(`
+            <tr class="${rowClass}">
+                <td>
+                    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                        <div class="wa-avatar" style="width: 36px; height: 36px; font-size: 0.82rem; background: ${avatar.color}; flex-shrink: 0;">${avatar.initials}</div>
+                        <div style="min-width: 0;">
+                            <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                <span style="cursor: pointer;" onclick="openChatFromCrm('${safeId}')">${safeName}</span>
+                                ${unreadDot}
+                                ${sourcePill}
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
+                            ${contactMetaHtml}
+                        </div>
+                    </div>
+                </td>
+                <td>${scoreBlockHtml}</td>
+                <td>
+                    ${tagsHtml}
+                    ${lastMsgHtml}
+                    ${notesHtml}
+                </td>
+                <td>${callSelectHtml}</td>
+                <td style="font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap;">${escapeHtmlSafe(timeStr)}</td>
+                <td style="text-align: right; white-space: nowrap;">
+                    <div class="crm-row-actions">
+                        <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')" title="Open WhatsApp Chat">💬 Chat</button>
+                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn" title="Call Customer">📞</a>` : ''}
+                        <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')" title="Edit Name / Score">✏️</button>
+                    </div>
+                </td>
+            </tr>
+        `);
+
+        cardsHtml.push(`
+            <div class="crm-mobile-card ${rowClass}">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 9px; min-width: 0;">
+                        <div class="wa-avatar" style="width: 38px; height: 38px; font-size: 0.85rem; background: ${avatar.color}; flex-shrink: 0;">${avatar.initials}</div>
+                        <div style="min-width: 0;">
+                            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                <span>${safeName}</span> ${unreadDot} ${sourcePill}
+                            </div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
+                        </div>
+                    </div>
+                    <span style="font-size: 0.72rem; color: var(--text-secondary); white-space: nowrap;">${escapeHtmlSafe(timeStr)}</span>
+                </div>
+                ${scoreBlockHtml}
+                <div>${tagsHtml}${lastMsgHtml}${notesHtml}</div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border-color);">
+                    ${callSelectHtml}
+                    <div class="crm-row-actions">
+                        <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')">💬 Chat</button>
+                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn">📞</a>` : ''}
+                        <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')">✏️</button>
+                    </div>
+                </div>
+            </div>
+        `);
+    });
+
+    tbody.innerHTML = rowsHtml.join('');
+    mobileList.innerHTML = cardsHtml.join('');
+
+    if (crmPanel) crmPanel.scrollTop = prevPanelScroll;
+}
+
+function openChatFromCrm(leadId) {
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    if (lead) {
+        loadLeadDetail(lead);
+    }
+}
+
+async function updateCrmCallStatus(leadId, nextStatus) {
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    try {
+        const res = await fetch(`/api/admin/leads/${leadId}/called`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ call_status: nextStatus })
+        });
+        const data = await res.json();
+        if (data.success && lead) {
+            lead.called = data.called;
+            lead.call_status = data.call_status;
+            lead.called_at = data.called ? new Date().toISOString() : null;
+            renderLeads();
+            renderCrmPanel();
+        }
+    } catch (err) {
+        console.error('CRM call status update error:', err);
+        alert('Failed to update call status.');
+    }
+}
+
+function showCrmModalError(msg) {
+    const errEl = document.getElementById('crm-edit-error');
+    if (!errEl) return;
+    if (msg) {
+        errEl.innerText = msg;
+        errEl.style.display = 'block';
+    } else {
+        errEl.innerText = '';
+        errEl.style.display = 'none';
+    }
+}
+
+function openCrmAddModal() {
+    document.getElementById('crm-edit-id').value = '';
+    const titleEl = document.getElementById('crm-modal-title');
+    if (titleEl) titleEl.innerText = '➕ Add New CRM Lead';
+    const saveBtn = document.getElementById('crm-edit-save-btn');
+    if (saveBtn) saveBtn.innerText = '➕ Add Lead';
+
+    const phoneEl = document.getElementById('crm-edit-phone');
+    if (phoneEl) {
+        phoneEl.value = '';
+        phoneEl.disabled = false;
+        phoneEl.style.color = 'var(--text-primary)';
+    }
+    document.getElementById('crm-edit-name').value = '';
+    document.getElementById('crm-edit-email').value = '';
+    document.getElementById('crm-edit-location').value = '';
+    document.getElementById('crm-edit-business').value = '';
+    document.getElementById('crm-edit-service').value = '';
+    document.getElementById('crm-edit-budget').value = '';
+    document.getElementById('crm-edit-timeline').value = '';
+    document.getElementById('crm-edit-source').value = 'MANUAL';
+    document.getElementById('crm-edit-call-status').value = 'NOT_CALLED';
+    document.getElementById('crm-edit-notes').value = '';
+    syncCrmEditScore(50);
+    showCrmModalError('');
+    document.getElementById('crm-edit-modal').style.display = 'flex';
+    setTimeout(() => {
+        const nameInput = document.getElementById('crm-edit-name');
+        if (nameInput) nameInput.focus();
+    }, 50);
+}
+
+function openCrmEditModal(leadId) {
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    if (!lead) return;
+    const score = getLeadScore(lead);
+    const titleEl = document.getElementById('crm-modal-title');
+    if (titleEl) titleEl.innerText = '✏️ Edit CRM Lead';
+    const saveBtn = document.getElementById('crm-edit-save-btn');
+    if (saveBtn) saveBtn.innerText = '💾 Save Changes';
+
+    document.getElementById('crm-edit-id').value = lead.id;
+    const phoneEl = document.getElementById('crm-edit-phone');
+    if (phoneEl) {
+        phoneEl.value = formatDisplayPhone(lead.phone_number);
+        phoneEl.disabled = true;
+        phoneEl.style.color = 'var(--text-secondary)';
+    }
+    document.getElementById('crm-edit-name').value = lead.customer_name || '';
+    document.getElementById('crm-edit-email').value = lead.email || '';
+    document.getElementById('crm-edit-location').value = lead.location || '';
+    document.getElementById('crm-edit-business').value = lead.business_type || '';
+    document.getElementById('crm-edit-service').value = lead.service_required || '';
+    document.getElementById('crm-edit-budget').value = lead.budget || '';
+    document.getElementById('crm-edit-timeline').value = lead.timeline || '';
+    const srcSel = document.getElementById('crm-edit-source');
+    if (srcSel) {
+        const srcVal = String(lead.source || 'MANUAL').toUpperCase();
+        const mapped = srcVal === 'ORGANIC_WHATSAPP' ? 'WHATSAPP' : (srcVal.includes('META') ? 'META_AD' : srcVal);
+        srcSel.value = Array.from(srcSel.options).some((o) => o.value === mapped) ? mapped : 'MANUAL';
+    }
+    const callSel = document.getElementById('crm-edit-call-status');
+    if (callSel) {
+        callSel.value = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+    }
+    document.getElementById('crm-edit-notes').value = lead.crm_notes || lead.requirements || '';
+    syncCrmEditScore(score);
+    showCrmModalError('');
+    document.getElementById('crm-edit-modal').style.display = 'flex';
+}
+
+function closeCrmEditModal() {
+    const modal = document.getElementById('crm-edit-modal');
+    if (modal) modal.style.display = 'none';
+    showCrmModalError('');
+}
+
+function syncCrmEditScore(rawVal, source = 'init') {
+    const rawStr = String(rawVal ?? '').trim();
+    const rangeEl = document.getElementById('crm-edit-score-range');
+    const numEl = document.getElementById('crm-edit-score');
+    const previewEl = document.getElementById('crm-edit-tier-preview');
+
+    if (source === 'input' && rawStr === '') {
+        if (rangeEl) rangeEl.value = 0;
+        if (previewEl) {
+            const meta = getScoreMeta(0);
+            previewEl.className = `status-badge ${meta.badgeClass}`;
+            previewEl.innerText = `${meta.score} · ${meta.label}`;
+        }
+        return;
+    }
+
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(rawStr) || 0)));
+    if (rangeEl && source !== 'slider') rangeEl.value = clamped;
+    if (numEl && source !== 'input') numEl.value = clamped;
+    if (previewEl) {
+        const meta = getScoreMeta(clamped);
+        previewEl.className = `status-badge ${meta.badgeClass}`;
+        previewEl.innerText = `${meta.isHigh ? '⭐ ' : ''}${meta.score} · ${meta.label}`;
+    }
+}
+
+async function saveCrmLeadEdit() {
+    const id = document.getElementById('crm-edit-id').value.trim();
+    const isAddMode = !id;
+    const customerName = document.getElementById('crm-edit-name').value.trim();
+    const phoneNumber = document.getElementById('crm-edit-phone').value.trim();
+
+    showCrmModalError('');
+    if (!customerName) {
+        showCrmModalError('Please enter the customer name.');
+        return;
+    }
+    if (isAddMode && phoneNumber.replace(/\D/g, '').length < 7) {
+        showCrmModalError('Please enter a valid phone number.');
+        return;
+    }
+
+    const saveBtn = document.getElementById('crm-edit-save-btn');
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerText = isAddMode ? 'Adding...' : 'Saving...';
+    }
+    try {
+        const payload = {
+            customer_name: customerName,
+            lead_score: Number(document.getElementById('crm-edit-score').value),
+            email: document.getElementById('crm-edit-email').value.trim(),
+            location: document.getElementById('crm-edit-location').value.trim(),
+            business_type: document.getElementById('crm-edit-business').value.trim(),
+            service_required: document.getElementById('crm-edit-service').value.trim(),
+            budget: document.getElementById('crm-edit-budget').value.trim(),
+            timeline: document.getElementById('crm-edit-timeline').value.trim(),
+            source: document.getElementById('crm-edit-source').value,
+            call_status: document.getElementById('crm-edit-call-status').value,
+            notes: document.getElementById('crm-edit-notes').value.trim()
+        };
+        if (isAddMode) {
+            payload.phone_number = phoneNumber;
+        }
+
+        const res = await fetch(isAddMode ? '/api/admin/leads' : `/api/admin/leads/${id}`, {
+            method: isAddMode ? 'POST' : 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Could not save lead');
+
+        if (isAddMode && data.lead) {
+            allLeadsCache.unshift(data.lead);
+        } else if (data.lead) {
+            const idx = allLeadsCache.findIndex((l) => l.id === id);
+            if (idx !== -1) {
+                allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
+            }
+        }
+        closeCrmEditModal();
+        renderLeads();
+        renderCrmPanel();
+    } catch (err) {
+        console.error('CRM save error:', err);
+        showCrmModalError(err.message || 'Could not save lead.');
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerText = isAddMode ? '➕ Add Lead' : '💾 Save Changes';
+        }
+    }
+}
+
+window.uploadAiProfileSamplePhotos = uploadAiProfileSamplePhotos;
+window.removeAiProfileSamplePhoto = removeAiProfileSamplePhoto;
+window.enforceMinBudget = enforceMinBudget;
+window.openCrmAddModal = openCrmAddModal;
+
+window.toggleCrmPanel = toggleCrmPanel;
+window.showCrmPanel = showCrmPanel;
+window.hideCrmPanel = hideCrmPanel;
+window.setCrmFilter = setCrmFilter;
+window.onCrmSearchInput = onCrmSearchInput;
+window.clearCrmSearch = clearCrmSearch;
+window.onCrmSortChange = onCrmSortChange;
+window.openChatFromCrm = openChatFromCrm;
+window.updateCrmCallStatus = updateCrmCallStatus;
+window.openCrmEditModal = openCrmEditModal;
+window.closeCrmEditModal = closeCrmEditModal;
+window.syncCrmEditScore = syncCrmEditScore;
+window.saveCrmLeadEdit = saveCrmLeadEdit;
 window.toggleVoiceRecording = toggleVoiceRecording;
 window.stopAndPreviewRecording = stopAndPreviewRecording;
 window.cancelVoiceRecording = cancelVoiceRecording;
@@ -4374,7 +5135,35 @@ window.toggleAi = toggleAi;
 window.toggleBulkPanel = toggleBulkPanel;
 window.toggleDarkMode = toggleDarkMode;
 
+let appBrandName = 'WhatsApp CRM';
+
+async function loadDynamicBranding() {
+    try {
+        const res = await fetch('/api/branding');
+        if (!res.ok) return;
+        const data = await res.json();
+        const name = (data.companyName || '').trim() || 'WhatsApp CRM';
+        appBrandName = name;
+        document.title = `${name} - WhatsApp CRM & Dashboard`;
+        const navEl = document.getElementById('brand-name-nav');
+        if (navEl) navEl.innerText = name;
+        const emptyEl = document.getElementById('brand-name-empty');
+        if (emptyEl) emptyEl.innerText = `${name} WhatsApp`;
+        const pinEl = document.getElementById('brand-name-pin');
+        if (pinEl) pinEl.innerText = name;
+        const previewBrand = document.getElementById('preview-brand-name');
+        if (previewBrand) previewBrand.innerText = name;
+        const previewHeadline = document.getElementById('preview-headline');
+        if (previewHeadline && !document.getElementById('camp-headline')?.value) {
+            previewHeadline.innerText = `Chat with ${name}`;
+        }
+        const wpWelcome = document.getElementById('wp-preview-welcome');
+        if (wpWelcome) wpWelcome.innerText = `Sure! Welcome to ${name}. ✓✓`;
+    } catch (e) {}
+}
+
 // Initial load with authentication verification
+loadDynamicBranding();
 checkAuthOnStartup();
 
 // Automatic Live Sync: Automatically poll every 3 seconds only if authenticated
