@@ -4234,17 +4234,218 @@ async function loadMetaBusinessProfile() {
     }
 }
 
-async function uploadMetaProfilePhoto(event) {
-    const file = event.target.files && event.target.files[0];
+const metaDpCropState = {
+    img: null,
+    stageSize: 260,
+    baseScale: 1,
+    zoom: 1,
+    offsetX: 0,
+    offsetY: 0,
+    bgColor: '#000000',
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    listenersBound: false
+};
+
+function bindMetaDpStageListeners() {
+    if (metaDpCropState.listenersBound) return;
+    const stage = document.getElementById('dp-crop-stage');
+    if (!stage) return;
+    metaDpCropState.listenersBound = true;
+
+    stage.addEventListener('pointerdown', (e) => {
+        if (!metaDpCropState.img) return;
+        metaDpCropState.dragging = true;
+        metaDpCropState.lastX = e.clientX;
+        metaDpCropState.lastY = e.clientY;
+        stage.style.cursor = 'grabbing';
+        if (stage.setPointerCapture) {
+            try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+        if (!metaDpCropState.dragging) return;
+        const dx = e.clientX - metaDpCropState.lastX;
+        const dy = e.clientY - metaDpCropState.lastY;
+        metaDpCropState.lastX = e.clientX;
+        metaDpCropState.lastY = e.clientY;
+        metaDpCropState.offsetX += dx;
+        metaDpCropState.offsetY += dy;
+        renderMetaDpCanvas();
+    });
+
+    const stopDrag = (e) => {
+        if (!metaDpCropState.dragging) return;
+        metaDpCropState.dragging = false;
+        stage.style.cursor = 'grab';
+        if (e && stage.releasePointerCapture) {
+            try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+    };
+    stage.addEventListener('pointerup', stopDrag);
+    stage.addEventListener('pointercancel', stopDrag);
+
+    stage.addEventListener('wheel', (e) => {
+        if (!metaDpCropState.img) return;
+        e.preventDefault();
+        const nextZoom = Math.max(0.3, Math.min(3, metaDpCropState.zoom + (e.deltaY < 0 ? 0.08 : -0.08)));
+        metaDpCropState.zoom = Number(nextZoom.toFixed(2));
+        const slider = document.getElementById('dp-crop-zoom');
+        if (slider) slider.value = String(metaDpCropState.zoom);
+        renderMetaDpCanvas();
+    }, { passive: false });
+}
+
+function renderMetaDpCanvas() {
+    const canvas = document.getElementById('dp-crop-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const size = metaDpCropState.stageSize;
+
+    ctx.fillStyle = metaDpCropState.bgColor || '#000000';
+    ctx.fillRect(0, 0, size, size);
+
+    const img = metaDpCropState.img;
+    if (!img) return;
+
+    const scale = metaDpCropState.baseScale * metaDpCropState.zoom;
+    const drawW = img.width * scale;
+    const drawH = img.height * scale;
+    const x = (size - drawW) / 2 + metaDpCropState.offsetX;
+    const y = (size - drawH) / 2 + metaDpCropState.offsetY;
+    ctx.drawImage(img, x, y, drawW, drawH);
+}
+
+function setMetaDpBg(color) {
+    metaDpCropState.bgColor = color || '#000000';
+    const stage = document.getElementById('dp-crop-stage');
+    if (stage) stage.style.background = metaDpCropState.bgColor;
+    const customInput = document.getElementById('dp-crop-custom-bg');
+    if (customInput && /^#[0-9a-f]{6}$/i.test(metaDpCropState.bgColor)) {
+        customInput.value = metaDpCropState.bgColor;
+    }
+    document.querySelectorAll('.dp-bg-swatch').forEach((btn) => {
+        const isMatch = (btn.dataset.color || '').toLowerCase() === metaDpCropState.bgColor.toLowerCase();
+        btn.style.border = isMatch ? '2px solid #00a884' : '2px solid var(--border-color)';
+    });
+    renderMetaDpCanvas();
+}
+
+function updateMetaDpZoom(val) {
+    metaDpCropState.zoom = Math.max(0.3, Math.min(3, Number(val) || 1));
+    renderMetaDpCanvas();
+}
+
+function fitMetaDpToCircle() {
+    metaDpCropState.zoom = 0.85;
+    metaDpCropState.offsetX = 0;
+    metaDpCropState.offsetY = 0;
+    const slider = document.getElementById('dp-crop-zoom');
+    if (slider) slider.value = String(metaDpCropState.zoom);
+    renderMetaDpCanvas();
+}
+
+function fillMetaDpCircle() {
+    const img = metaDpCropState.img;
+    if (!img) return;
+    const coverZoom = Math.max(img.width, img.height) / Math.max(1, Math.min(img.width, img.height));
+    metaDpCropState.zoom = Math.min(3, Number(coverZoom.toFixed(2)));
+    metaDpCropState.offsetX = 0;
+    metaDpCropState.offsetY = 0;
+    const slider = document.getElementById('dp-crop-zoom');
+    if (slider) slider.value = String(metaDpCropState.zoom);
+    renderMetaDpCanvas();
+}
+
+function openMetaDpCropper(event) {
+    const file = event?.target?.files && event.target.files[0];
     if (!file) return;
+    event.target.value = '';
+
+    const reader = new FileReader();
+    reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+            metaDpCropState.img = img;
+            metaDpCropState.baseScale = Math.min(
+                metaDpCropState.stageSize / Math.max(1, img.width),
+                metaDpCropState.stageSize / Math.max(1, img.height)
+            );
+            metaDpCropState.zoom = 0.9;
+            metaDpCropState.offsetX = 0;
+            metaDpCropState.offsetY = 0;
+
+            const slider = document.getElementById('dp-crop-zoom');
+            if (slider) slider.value = String(metaDpCropState.zoom);
+
+            bindMetaDpStageListeners();
+            setMetaDpBg(metaDpCropState.bgColor || '#000000');
+
+            const modal = document.getElementById('dp-crop-modal');
+            if (modal) modal.style.display = 'flex';
+            renderMetaDpCanvas();
+        };
+        img.onerror = () => alert('Could not load selected image. Please choose a valid JPG or PNG.');
+        img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function closeMetaDpCropper() {
+    const modal = document.getElementById('dp-crop-modal');
+    if (modal) modal.style.display = 'none';
+    metaDpCropState.img = null;
+}
+
+async function confirmAndUploadMetaDp() {
+    const img = metaDpCropState.img;
+    if (!img) return;
+    const saveBtn = document.getElementById('dp-crop-save-btn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.innerText = 'Saving...'; }
+
+    try {
+        const outSize = 640;
+        const ratio = outSize / metaDpCropState.stageSize;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outSize;
+        outCanvas.height = outSize;
+        const ctx = outCanvas.getContext('2d');
+
+        // Always paint solid background so transparent logos never turn white-on-white
+        ctx.fillStyle = metaDpCropState.bgColor || '#000000';
+        ctx.fillRect(0, 0, outSize, outSize);
+
+        const scale = metaDpCropState.baseScale * metaDpCropState.zoom * ratio;
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        const x = (outSize - drawW) / 2 + metaDpCropState.offsetX * ratio;
+        const y = (outSize - drawH) / 2 + metaDpCropState.offsetY * ratio;
+        ctx.drawImage(img, x, y, drawW, drawH);
+
+        const localPreviewUrl = outCanvas.toDataURL('image/jpeg', 0.92);
+        const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, 'image/jpeg', 0.92));
+        if (!blob) throw new Error('Failed to render cropped image.');
+
+        await uploadMetaProfilePhotoFile(blob, 'whatsapp-dp.jpg', localPreviewUrl);
+        closeMetaDpCropper();
+    } catch (err) {
+        alert('Photo upload failed: ' + err.message);
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.innerText = '✅ Save DP'; }
+    }
+}
+
+async function uploadMetaProfilePhotoFile(fileOrBlob, filename = 'whatsapp-dp.jpg', localPreviewUrl = '') {
     const btn = document.getElementById('meta-prof-dp-btn');
     const statusEl = document.getElementById('meta-profile-status');
     if (btn) { btn.disabled = true; btn.innerText = 'Uploading...'; }
-    if (statusEl) statusEl.innerHTML = '<span style="color:#0284c7;font-weight:600;">Uploading new Business Profile Photo directly to Meta...</span>';
+    if (statusEl) statusEl.innerHTML = '<span style="color:#0284c7;font-weight:600;">Uploading adjusted Business Profile Photo directly to Meta...</span>';
 
     try {
         const formData = new FormData();
-        formData.append('photo', file);
+        formData.append('photo', fileOrBlob, filename);
         const res = await fetch('/api/admin/meta-profile/photo', {
             method: 'POST',
             body: formData
@@ -4252,15 +4453,20 @@ async function uploadMetaProfilePhoto(event) {
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Meta photo upload failed');
         const dpEl = document.getElementById('meta-prof-dp');
-        if (dpEl && data.profile_picture_url) dpEl.src = data.profile_picture_url;
+        if (dpEl) {
+            dpEl.src = localPreviewUrl || data.profile_picture_url;
+        }
         if (statusEl) statusEl.innerHTML = '<span style="color:#00a884;font-weight:700;">✅ Profile photo updated directly on Meta WhatsApp!</span>';
     } catch (err) {
         if (statusEl) statusEl.innerHTML = `<span style="color:#ef4444;">Photo upload failed: ${err.message}</span>`;
-        alert('Meta photo upload failed: ' + err.message);
+        throw err;
     } finally {
         if (btn) { btn.disabled = false; btn.innerText = '📷 Change DP'; }
-        event.target.value = '';
     }
+}
+
+async function uploadMetaProfilePhoto(event) {
+    openMetaDpCropper(event);
 }
 
 async function saveMetaBusinessProfile() {
@@ -4540,6 +4746,13 @@ window.resetWallpaperToDefault = resetWallpaperToDefault;
 window.loadMetaBusinessProfile = loadMetaBusinessProfile;
 window.saveMetaBusinessProfile = saveMetaBusinessProfile;
 window.uploadMetaProfilePhoto = uploadMetaProfilePhoto;
+window.openMetaDpCropper = openMetaDpCropper;
+window.closeMetaDpCropper = closeMetaDpCropper;
+window.updateMetaDpZoom = updateMetaDpZoom;
+window.fitMetaDpToCircle = fitMetaDpToCircle;
+window.fillMetaDpCircle = fillMetaDpCircle;
+window.setMetaDpBg = setMetaDpBg;
+window.confirmAndUploadMetaDp = confirmAndUploadMetaDp;
 window.saveAlertSettings = saveAlertSettings;
 window.sendTestSystemAlert = sendTestSystemAlert;
 window.onLeadSearchInput = onLeadSearchInput;
