@@ -2015,9 +2015,11 @@ async function fetchAdCampaigns() {
 
 function renderCampaignsTable() {
     const tbody = document.getElementById('campaigns-table-body');
+    const mobileList = document.getElementById('campaigns-mobile-list');
     const badge = document.getElementById('campaigns-count-badge');
     if (!tbody) return;
     tbody.innerHTML = '';
+    if (mobileList) mobileList.innerHTML = '';
 
     if (!Array.isArray(allCampaignsCache) || allCampaignsCache.length === 0) {
         if (badge) {
@@ -2026,6 +2028,9 @@ function renderCampaignsTable() {
             badge.style.color = '#6b7280';
         }
         tbody.innerHTML = `<tr><td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">No campaigns yet. Click <strong>✨ Create Campaign</strong> to build one with AI!</td></tr>`;
+        if (mobileList) {
+            mobileList.innerHTML = `<div style="padding: 2rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.86rem;">No campaigns yet. Click <strong>✨ Create Campaign</strong> to build one with AI!</div>`;
+        }
         const activeMetric = document.getElementById('metric-active-campaigns');
         if (activeMetric) activeMetric.innerText = '0';
         return;
@@ -2074,6 +2079,9 @@ function renderCampaignsTable() {
             ? 'No draft campaigns right now. Click <strong>✨ Create Campaign</strong> to create a new draft!'
             : 'No live Meta campaigns found for this account.';
         tbody.innerHTML = `<tr><td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">${emptyMsg}</td></tr>`;
+        if (mobileList) {
+            mobileList.innerHTML = `<div style="padding: 2rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.86rem;">${emptyMsg}</div>`;
+        }
         return;
     }
 
@@ -2134,7 +2142,9 @@ function renderCampaignsTable() {
 
             const typeBadge = isDraft
                 ? `<span class="campaign-draft-badge">📝 LOCAL DRAFT</span>`
-                : `<span class="campaign-live-badge" style="background: #f1f5f9; color: #475569; border-color: #cbd5e1;">⏸️ META PAUSED</span>`;
+                : (statusUpper === 'ACTIVE'
+                    ? `<span class="campaign-live-badge" style="background: #dcfce7; color: #15803d; border-color: #86efac;">🟢 LIVE META</span>`
+                    : `<span class="campaign-live-badge" style="background: #f1f5f9; color: #475569; border-color: #cbd5e1;">⏸️ META PAUSED</span>`);
 
             let creativeSnippet = '';
             if (c.headline || c.primaryText) {
@@ -2174,6 +2184,54 @@ function renderCampaignsTable() {
                 </td>
             `;
             tbody.appendChild(tr);
+
+            if (mobileList) {
+                const statusBg = statusUpper === 'ACTIVE'
+                    ? 'rgba(16, 185, 129, 0.14)'
+                    : (statusUpper === 'PAUSED' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(99, 102, 241, 0.14)');
+                const statusLabel = isDraft
+                    ? '📝 Draft'
+                    : (statusUpper === 'ACTIVE' ? '● Active' : '⏸ Paused');
+                const statusTextColor = isDraft ? '#4f46e5' : statusColor;
+                const stageText = isDraft
+                    ? (isApproved ? '✅ Ready to Publish' : '⏳ Needs Approval')
+                    : '📡 Live on Meta';
+
+                const card = document.createElement('div');
+                card.className = 'campaign-mobile-card';
+                card.innerHTML = `
+                    <div class="campaign-card-top">
+                        ${imageThumb}
+                        <div style="flex: 1; min-width: 0;">
+                            <div class="campaign-card-title">${displayName}</div>
+                            ${creativeSnippet}
+                        </div>
+                        <span class="campaign-status-pill" style="background: ${statusBg}; color: ${statusTextColor};">${statusLabel}</span>
+                    </div>
+                    <div class="campaign-info-grid">
+                        <div class="campaign-info-cell">
+                            <span class="campaign-info-label">Goal</span>
+                            <span class="campaign-info-value">${friendlyDest}</span>
+                        </div>
+                        <div class="campaign-info-cell">
+                            <span class="campaign-info-label">Budget</span>
+                            <span class="campaign-info-value">${displayBudget}</span>
+                        </div>
+                        <div class="campaign-info-cell">
+                            <span class="campaign-info-label">Stage</span>
+                            <span class="campaign-info-value">${stageText}</span>
+                        </div>
+                        <div class="campaign-info-cell">
+                            <span class="campaign-info-label">Campaign ID</span>
+                            <span class="campaign-info-value campaign-id-val">${displayId}</span>
+                        </div>
+                    </div>
+                    <div class="campaign-card-actions">
+                        ${actionBtns}
+                    </div>
+                `;
+                mobileList.appendChild(card);
+            }
         } catch (rowErr) {
             console.error('Error rendering row for campaign:', c, rowErr);
         }
