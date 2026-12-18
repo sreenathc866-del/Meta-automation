@@ -213,6 +213,9 @@ function watchServiceAccountFile(filePath) {
   }
 }
 
+const DEFAULT_FIREBASE_PROJECT_ID = 'meta-automation-66cb3';
+const DEFAULT_FIREBASE_STORAGE_BUCKET = 'meta-automation-66cb3.firebasestorage.app';
+
 /**
  * Inspect current environment variables and build a credential spec + fingerprint.
  */
@@ -224,14 +227,26 @@ function resolveFirebaseConfig() {
   const envClientEmail = envManager.getEnv('FIREBASE_CLIENT_EMAIL', '');
   const envPrivateKey = envManager.getEnv('FIREBASE_PRIVATE_KEY', '');
 
+  // Helper to resolve a service account key file from cwd or Render's /etc/secrets/
+  const findKeyFile = (relOrAbs) => {
+    const candidates = [
+      path.resolve(process.cwd(), relOrAbs),
+      path.join('/etc/secrets', path.basename(relOrAbs))
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return null;
+  };
+
   // Option 1: Explicit FIREBASE_SERVICE_ACCOUNT_KEY path from .env / host env
   if (envServiceAccountKey) {
-    const resolvedPath = path.resolve(process.cwd(), envServiceAccountKey);
-    if (fs.existsSync(resolvedPath)) {
+    const resolvedPath = findKeyFile(envServiceAccountKey);
+    if (resolvedPath) {
       const rawJson = fs.readFileSync(resolvedPath, 'utf8');
       const parsed = JSON.parse(rawJson);
-      const projectId = envProjectId || parsed.project_id || '';
-      const storageBucket = envStorageBucket || (projectId ? `${projectId}.firebasestorage.app` : '');
+      const projectId = envProjectId || parsed.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+      const storageBucket = envStorageBucket || (projectId === DEFAULT_FIREBASE_PROJECT_ID ? DEFAULT_FIREBASE_STORAGE_BUCKET : `${projectId}.firebasestorage.app`);
       const hash = crypto
         .createHash('sha256')
         .update(`file:${resolvedPath}|${rawJson}|${projectId}|${storageBucket}`)
@@ -245,22 +260,15 @@ function resolveFirebaseConfig() {
         fingerprint: hash
       };
     }
-    return {
-      source: 'missing-file',
-      filePath: resolvedPath,
-      projectId: envProjectId || null,
-      storageBucket: envStorageBucket || null,
-      error: `Service account file not found at ${resolvedPath}`,
-      fingerprint: `missing-file:${resolvedPath}`
-    };
+    // If explicit file not found, fall through to check base64 / client_email / default serviceAccountKey.json
   }
 
   // Option 2: Base64-encoded service account JSON (ideal for Render / cloud env)
   if (envServiceAccountBase64) {
     const decodedStr = Buffer.from(envServiceAccountBase64, 'base64').toString('utf8');
     const parsed = JSON.parse(decodedStr);
-    const projectId = envProjectId || parsed.project_id || '';
-    const storageBucket = envStorageBucket || (projectId ? `${projectId}.firebasestorage.app` : '');
+    const projectId = envProjectId || parsed.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+    const storageBucket = envStorageBucket || (projectId === DEFAULT_FIREBASE_PROJECT_ID ? DEFAULT_FIREBASE_STORAGE_BUCKET : `${projectId}.firebasestorage.app`);
     const hash = crypto
       .createHash('sha256')
       .update(`base64:${envServiceAccountBase64}|${projectId}|${storageBucket}`)
@@ -280,8 +288,8 @@ function resolveFirebaseConfig() {
     if (privateKey.includes('\\n')) {
       privateKey = privateKey.replace(/\\n/g, '\n');
     }
-    const projectId = envProjectId || '';
-    const storageBucket = envStorageBucket || (projectId ? `${projectId}.firebasestorage.app` : '');
+    const projectId = envProjectId || DEFAULT_FIREBASE_PROJECT_ID;
+    const storageBucket = envStorageBucket || (projectId === DEFAULT_FIREBASE_PROJECT_ID ? DEFAULT_FIREBASE_STORAGE_BUCKET : `${projectId}.firebasestorage.app`);
     const hash = crypto
       .createHash('sha256')
       .update(`env:${envClientEmail}|${privateKey}|${projectId}|${storageBucket}`)
@@ -299,28 +307,38 @@ function resolveFirebaseConfig() {
     };
   }
 
-  // Option 4 (Render backwards-compatibility ONLY when NO .env file exists on disk):
-  // If deployed on Render with FIREBASE_PROJECT_ID set in Render dashboard + Secret File serviceAccountKey.json
-  if (!envManager.hasEnvFile() && envProjectId) {
-    const defaultPath = path.resolve(process.cwd(), 'serviceAccountKey.json');
-    if (fs.existsSync(defaultPath)) {
-      const rawJson = fs.readFileSync(defaultPath, 'utf8');
-      const parsed = JSON.parse(rawJson);
-      const projectId = envProjectId || parsed.project_id || '';
-      const storageBucket = envStorageBucket || (projectId ? `${projectId}.firebasestorage.app` : '');
-      const hash = crypto
-        .createHash('sha256')
-        .update(`render-default-file:${defaultPath}|${rawJson}|${projectId}|${storageBucket}`)
-        .digest('hex');
-      return {
-        source: 'file',
-        filePath: defaultPath,
-        serviceAccount: parsed,
-        projectId,
-        storageBucket,
-        fingerprint: hash
-      };
-    }
+  // Option 4: Default serviceAccountKey.json in workspace root or Render /etc/secrets/
+  const defaultPath = findKeyFile('serviceAccountKey.json');
+  if (defaultPath) {
+    const rawJson = fs.readFileSync(defaultPath, 'utf8');
+    const parsed = JSON.parse(rawJson);
+    const projectId = envProjectId || parsed.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+    const storageBucket = envStorageBucket || (projectId === DEFAULT_FIREBASE_PROJECT_ID ? DEFAULT_FIREBASE_STORAGE_BUCKET : `${projectId}.firebasestorage.app`);
+    const hash = crypto
+      .createHash('sha256')
+      .update(`default-file:${defaultPath}|${rawJson}|${projectId}|${storageBucket}`)
+      .digest('hex');
+    return {
+      source: 'file',
+      filePath: defaultPath,
+      serviceAccount: parsed,
+      projectId,
+      storageBucket,
+      fingerprint: hash
+    };
+  }
+
+  // If explicit key path was configured but not found anywhere
+  if (envServiceAccountKey) {
+    const expectedPath = path.resolve(process.cwd(), envServiceAccountKey);
+    return {
+      source: 'missing-file',
+      filePath: expectedPath,
+      projectId: envProjectId || DEFAULT_FIREBASE_PROJECT_ID,
+      storageBucket: envStorageBucket || DEFAULT_FIREBASE_STORAGE_BUCKET,
+      error: `Service account file not found at ${expectedPath}`,
+      fingerprint: `missing-file:${expectedPath}`
+    };
   }
 
   // No Firebase credentials configured -> Disconnected (local storage fallback)

@@ -683,12 +683,18 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     }
 
     try {
-      const baseUrl = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl;
+      const baseUrl = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl || 'https://meta-automation-9mr8.onrender.com';
       let sampleImages = [];
       if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
         sampleImages = activeProfile.sampleImages
           .map(img => img.startsWith('http') ? img : (baseUrl ? `${baseUrl}${img}` : ''))
           .filter(Boolean);
+      } else if (activeProfile.id === 'autorickshaw_ads' && baseUrl) {
+        sampleImages = [
+          `${baseUrl}/images/autoads_screen_live.jpg`,
+          `${baseUrl}/images/autoads_pricing_proposal.jpg`,
+          `${baseUrl}/images/autoads_malayalam_offer.jpg`
+        ];
       } else if (!baseUrl) {
         console.warn('[WhatsApp] Skipping relative sample photos: set BASE_URL in .env to enable public image links.');
       }

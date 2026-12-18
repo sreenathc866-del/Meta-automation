@@ -244,7 +244,7 @@ app.use((req, res, next) => {
 
 // Lightweight keep-alive health check endpoint for cron-job.org / Uptime monitors
 app.get('/health', (req, res) => {
-  const brand = envManager.getEnv('COMPANY_NAME', 'WhatsApp CRM');
+  const brand = envManager.getEnv('COMPANY_NAME', 'Street Talks');
   res.status(200).send(`OK - ${brand} Server is Awake`);
 });
 
@@ -252,7 +252,7 @@ app.get('/health', (req, res) => {
 app.get('/api/branding', (req, res) => {
   envManager.syncEnvIfChanged();
   const activeProfile = aiProfilesService.getActiveProfile();
-  const companyName = envManager.getEnv('COMPANY_NAME') || activeProfile?.businessName || 'WhatsApp CRM';
+  const companyName = envManager.getEnv('COMPANY_NAME') || activeProfile?.businessName || 'Street Talks';
   res.json({
     companyName,
     websiteUrl: envManager.getEnv('COMPANY_WEBSITE_URL', '')

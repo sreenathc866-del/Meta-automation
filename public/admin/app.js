@@ -5406,14 +5406,14 @@ window.toggleAi = toggleAi;
 window.toggleBulkPanel = toggleBulkPanel;
 window.toggleDarkMode = toggleDarkMode;
 
-let appBrandName = 'WhatsApp CRM';
+let appBrandName = 'Street Talks';
 
 async function loadDynamicBranding() {
     try {
         const res = await fetch('/api/branding');
         if (!res.ok) return;
         const data = await res.json();
-        const name = (data.companyName || '').trim() || 'WhatsApp CRM';
+        const name = (data.companyName || '').trim() || 'Street Talks';
         appBrandName = name;
         document.title = `${name} - WhatsApp CRM & Dashboard`;
         const navEl = document.getElementById('brand-name-nav');
