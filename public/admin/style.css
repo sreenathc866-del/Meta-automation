@@ -1753,6 +1753,7 @@ body.dark-mode #crm-panel {
 }
 
 .crm-pipe-header {
+    position: relative;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -2140,6 +2141,143 @@ body.dark-mode .crm-stage-pill.stage-lost { background: rgba(239, 68, 68, 0.14);
     font-size: 0.82rem;
     font-weight: 500;
     cursor: pointer;
+}
+
+/* Dedicated Priority Filter Section (All / High Only / Medium Only / Low Only) */
+.crm-priority-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0.65rem 1.1rem;
+    background: #f8fafc;
+    border-bottom: 1px solid var(--border-color);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.crm-priority-bar::-webkit-scrollbar {
+    display: none;
+}
+
+body.dark-mode .crm-priority-bar {
+    background: #141d23;
+}
+
+.crm-priority-bar-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    margin-right: 2px;
+}
+
+.crm-prio-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    white-space: nowrap;
+    transition: transform 0.12s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.crm-prio-pill:hover {
+    transform: translateY(-1px);
+}
+
+.crm-prio-pill.prio-all.active {
+    background: #111827;
+    border-color: #111827;
+    color: #ffffff;
+}
+
+body.dark-mode .crm-prio-pill.prio-all.active {
+    background: #00a884;
+    border-color: #00a884;
+    color: #ffffff;
+}
+
+.crm-prio-pill.prio-high {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+}
+.crm-prio-pill.prio-high.active {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+.crm-prio-pill.prio-medium {
+    background: #fff7ed;
+    border-color: #fed7aa;
+    color: #ea580c;
+}
+.crm-prio-pill.prio-medium.active {
+    background: #ea580c;
+    border-color: #ea580c;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(234, 88, 12, 0.25);
+}
+
+.crm-prio-pill.prio-low {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+.crm-prio-pill.prio-low.active {
+    background: #475569;
+    border-color: #475569;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(71, 85, 105, 0.25);
+}
+
+body.dark-mode .crm-prio-pill.prio-high {
+    background: rgba(220, 38, 38, 0.14);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fca5a5;
+}
+body.dark-mode .crm-prio-pill.prio-high.active {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+
+body.dark-mode .crm-prio-pill.prio-medium {
+    background: rgba(234, 88, 12, 0.14);
+    border-color: rgba(251, 146, 60, 0.35);
+    color: #fdba74;
+}
+body.dark-mode .crm-prio-pill.prio-medium.active {
+    background: #ea580c;
+    border-color: #ea580c;
+    color: #ffffff;
+}
+
+body.dark-mode .crm-prio-pill.prio-low {
+    background: rgba(148, 163, 184, 0.12);
+    border-color: rgba(148, 163, 184, 0.3);
+    color: #cbd5e1;
+}
+body.dark-mode .crm-prio-pill.prio-low.active {
+    background: #64748b;
+    border-color: #64748b;
+    color: #ffffff;
+}
+
+.crm-prio-pill.active .crm-pill-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
 }
 
 .crm-table-wrapper {
@@ -2597,7 +2735,7 @@ body.dark-mode .crm-inline-fu-pill.is-overdue {
 
 .crm-mobile-table-head {
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) auto 14px;
+    grid-template-columns: 52px minmax(0, 1fr) auto 14px;
     gap: 8px;
     align-items: center;
     padding: 9px 12px;
@@ -2616,7 +2754,7 @@ body.dark-mode .crm-mobile-table-head {
 
 .crm-mobile-row {
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) auto 14px;
+    grid-template-columns: 52px minmax(0, 1fr) auto 14px;
     gap: 8px;
     align-items: center;
     padding: 10px 12px;
@@ -2653,13 +2791,15 @@ body.dark-mode .crm-mobile-table-head {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 30px;
+    min-width: 44px;
     padding: 2px 5px;
-    border-radius: 6px;
-    font-size: 0.7rem;
+    border-radius: 5px;
+    font-size: 0.58rem;
     font-weight: 800;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.2;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    line-height: 1.25;
+    white-space: nowrap;
 }
 
 .crm-mobile-score-pill.prio-high {
@@ -3107,6 +3247,10 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
     .crm-pipeline-shell {
         gap: 0.75rem;
     }
+    .crm-pipe-title-block {
+        padding-right: 42px;
+        width: 100%;
+    }
     .crm-pipe-title {
         font-size: 1.28rem;
     }
@@ -3124,7 +3268,13 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
         font-size: 0.76rem;
     }
     .crm-pipe-close-btn {
-        flex: 0 0 34px;
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 34px;
+        height: 34px;
+        flex: none;
+        z-index: 2;
     }
     .crm-followups-box {
         padding: 0.8rem 0.85rem;
@@ -3173,10 +3323,11 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
         width: 100%;
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 6px;
+        gap: 8px;
     }
-    .crm-pipe-filters .crm-pipe-select:first-child {
-        grid-column: span 2;
+    .crm-pipe-filters .crm-pipe-select {
+        width: 100%;
+        min-width: 0;
     }
     .ai-header-card {
         padding: 0.8rem 0.9rem !important;
@@ -3241,7 +3392,7 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
 @media (max-width: 380px) {
     .crm-mobile-table-head,
     .crm-mobile-row {
-        grid-template-columns: 34px minmax(0, 1fr) auto 12px;
+        grid-template-columns: 48px minmax(0, 1fr) auto 12px;
         gap: 6px;
         padding: 10px 9px;
     }

@@ -4996,6 +4996,10 @@ function syncCrmToolbarControls() {
     });
     const prioSel = document.getElementById('crm-priority-select');
     if (prioSel && prioSel.value !== crmPriorityFilter) prioSel.value = crmPriorityFilter;
+    ['ALL', 'HIGH', 'MEDIUM', 'LOW'].forEach((p) => {
+        const tab = document.getElementById(`crm-prio-tab-${p}`);
+        if (tab) tab.classList.toggle('active', p === crmPriorityFilter);
+    });
     const sortSel = document.getElementById('crm-sort-select');
     if (sortSel && sortSel.value !== crmSortMode) sortSel.value = crmSortMode;
     const monthSel = document.getElementById('crm-month-select');
@@ -5031,6 +5035,7 @@ function setCrmFilter(filterType, skipRender = false) {
 
 function onCrmPriorityChange(val) {
     crmPriorityFilter = ['ALL', 'HIGH', 'MEDIUM', 'LOW'].includes(val) ? val : 'ALL';
+    syncCrmToolbarControls();
     renderCrmPanel(true);
 }
 
@@ -5149,12 +5154,26 @@ function renderCrmPanel(forceRender = false) {
         return;
     }
 
-    // 4. Filter by Stage, Priority, Month, and Search
-    let filtered = [...sourceScoped];
+    // 4. Filter by Stage first so Priority section counts reflect current source + stage
+    let stageScoped = [...sourceScoped];
     if (crmFilter !== 'ALL') {
-        filtered = filtered.filter((l) => getLeadCrmStage(l) === crmFilter);
+        stageScoped = stageScoped.filter((l) => getLeadCrmStage(l) === crmFilter);
     }
 
+    const prioCounts = { ALL: stageScoped.length, HIGH: 0, MEDIUM: 0, LOW: 0 };
+    stageScoped.forEach((l) => {
+        if (isLeadSpam(l)) return;
+        const s = getLeadScore(l);
+        if (s >= 75) prioCounts.HIGH++;
+        else if (s >= 45) prioCounts.MEDIUM++;
+        else prioCounts.LOW++;
+    });
+    setElText('crm-prio-cnt-ALL', prioCounts.ALL);
+    setElText('crm-prio-cnt-HIGH', prioCounts.HIGH);
+    setElText('crm-prio-cnt-MEDIUM', prioCounts.MEDIUM);
+    setElText('crm-prio-cnt-LOW', prioCounts.LOW);
+
+    let filtered = [...stageScoped];
     if (crmPriorityFilter !== 'ALL') {
         filtered = filtered.filter((l) => {
             if (isLeadSpam(l)) return false;
@@ -5254,9 +5273,7 @@ function renderCrmPanel(forceRender = false) {
         const prioRibbonHtml = spam
             ? `<span class="crm-priority-ribbon prio-spam">SPAM</span>`
             : `<span class="crm-priority-ribbon ${meta.tier === 'HIGH' ? 'prio-high' : (meta.tier === 'MEDIUM' ? 'prio-medium' : 'prio-low')}" title="Lead Score: ${score}/100">${meta.tier}</span>`;
-        const scoreSubHtml = spam
-            ? ''
-            : `<div class="crm-desktop-score-pill ${meta.tier === 'HIGH' ? 'score-high' : (meta.tier === 'MEDIUM' ? 'score-medium' : 'score-low')}" title="Lead Score: ${score} out of 100">${meta.isHigh ? '⭐ ' : ''}${score}<span style="opacity:0.7;font-weight:600;">/100</span></div>`;
+        const scoreSubHtml = '';
 
         const srcText = sourceLabels[String(lead.source || '').toUpperCase()] || 'WhatsApp';
         const srcBadgeColor = getLeadSourceCategory(lead) === 'AD'
@@ -5352,7 +5369,7 @@ function renderCrmPanel(forceRender = false) {
         `);
 
         const mobileScoreClass = spam ? 'prio-spam' : (meta.tier === 'HIGH' ? 'prio-high' : (meta.tier === 'MEDIUM' ? 'prio-medium' : 'prio-low'));
-        const mobileScoreText = spam ? 'SPAM' : `${score}`;
+        const mobileScoreText = spam ? 'SPAM' : meta.tier;
         const mobileMetaLine = fuInfo
             ? `<span style="color: ${fuInfo.isOverdue ? '#dc2626' : '#d97706'}; font-weight: 700;">⏰ ${escapeHtmlSafe(fuInfo.compactLabel)}</span>`
             : `${escapeHtmlSafe(added.date.replace(/, \d{4}$/, ''))} · ${escapeHtmlSafe(srcText)}`;
@@ -5361,7 +5378,7 @@ function renderCrmPanel(forceRender = false) {
             <div class="crm-mobile-row" onclick="openCrmDetailModal('${safeId}')">
                 <div class="crm-mobile-row-idx">
                     <span class="crm-mobile-idx-num">${rowNum}</span>
-                    <span class="crm-mobile-score-pill ${mobileScoreClass}" title="${spam ? 'Spam' : 'Lead Score: ' + score + '/100 (' + meta.label + ')'}">${mobileScoreText}</span>
+                    <span class="crm-mobile-score-pill ${mobileScoreClass}" title="${spam ? 'Spam' : meta.label + ' Priority (' + score + '/100)'}">${mobileScoreText}</span>
                 </div>
                 <div class="crm-mobile-row-main">
                     <div class="crm-mobile-row-name">
@@ -5382,7 +5399,7 @@ function renderCrmPanel(forceRender = false) {
     tbody.innerHTML = rowsHtml.join('');
     mobileList.innerHTML = `
         <div class="crm-mobile-table-head">
-            <span style="text-align: center;">Score</span>
+            <span style="text-align: center;">#</span>
             <span>Lead</span>
             <span style="text-align: right;">Stage</span>
             <span></span>

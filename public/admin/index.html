@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=44">
+    <link rel="stylesheet" href="style.css?v=48">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -1171,23 +1171,33 @@
 
                         <div class="crm-pipe-filters">
                             <select id="crm-sort-select" class="crm-pipe-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
-                                <option value="RECENT">⇅ Latest Activity</option>
-                                <option value="NEWEST">⇅ Added Time: Newest First</option>
-                                <option value="SCORE_DESC">⇅ Highest Priority Score</option>
-                                <option value="NAME_ASC">⇅ Name: A–Z</option>
-                            </select>
-
-                            <select id="crm-priority-select" class="crm-pipe-select" onchange="onCrmPriorityChange(this.value)" title="Filter by Priority">
-                                <option value="ALL">All Priorities</option>
-                                <option value="HIGH">High Priority (75+)</option>
-                                <option value="MEDIUM">Medium (45–74)</option>
-                                <option value="LOW">Low (0–44)</option>
+                                <option value="RECENT">⇅ Recent First</option>
+                                <option value="NEWEST">⇅ Newest Leads</option>
+                                <option value="SCORE_DESC">⇅ High Score First</option>
+                                <option value="NAME_ASC">⇅ Name (A–Z)</option>
                             </select>
 
                             <select id="crm-month-select" class="crm-pipe-select" onchange="onCrmMonthChange(this.value)" title="Filter by Month">
                                 <option value="ALL">All Months</option>
                             </select>
                         </div>
+                    </div>
+
+                    <!-- Dedicated Priority Section: All / High Only / Medium Only / Low Only -->
+                    <div class="crm-priority-bar" id="crm-priority-tabs" role="tablist" aria-label="Filter by Priority">
+                        <span class="crm-priority-bar-label">Priority:</span>
+                        <button type="button" id="crm-prio-tab-ALL" class="crm-prio-pill prio-all active" onclick="onCrmPriorityChange('ALL')">
+                            All <span class="crm-pill-count" id="crm-prio-cnt-ALL">0</span>
+                        </button>
+                        <button type="button" id="crm-prio-tab-HIGH" class="crm-prio-pill prio-high" onclick="onCrmPriorityChange('HIGH')">
+                            High Only <span class="crm-pill-count" id="crm-prio-cnt-HIGH">0</span>
+                        </button>
+                        <button type="button" id="crm-prio-tab-MEDIUM" class="crm-prio-pill prio-medium" onclick="onCrmPriorityChange('MEDIUM')">
+                            Medium Only <span class="crm-pill-count" id="crm-prio-cnt-MEDIUM">0</span>
+                        </button>
+                        <button type="button" id="crm-prio-tab-LOW" class="crm-prio-pill prio-low" onclick="onCrmPriorityChange('LOW')">
+                            Low Only <span class="crm-pill-count" id="crm-prio-cnt-LOW">0</span>
+                        </button>
                     </div>
 
                     <!-- Desktop Pipeline Table -->
@@ -2107,7 +2117,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=63"></script>
+    <script src="app.js?v=65"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
