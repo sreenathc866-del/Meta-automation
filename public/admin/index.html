@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=41">
+    <link rel="stylesheet" href="style.css?v=44">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -398,7 +398,7 @@
                     <div style="margin-top: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px;">
                         <span id="drawer-phone" style="color: #6b7280; font-size: 0.95rem; font-weight: 500; cursor: pointer; padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.04); user-select: all;" title="Click or long press to copy phone number" onclick="copyDrawerPhone(event)">Phone</span>
                         <div id="copy-toast" style="display: none; font-size: 0.75rem; color: #10b981; font-weight: 600;">✓ Copied to clipboard!</div>
-                        <a id="drawer-call-btn" href="tel:" style="display: inline-flex; align-items: center; gap: 6px; background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; margin-top: 4px; box-shadow: 0 2px 5px rgba(16,185,129,0.3);">
+                        <a id="drawer-call-btn" href="tel:" onclick="handleDrawerCallClick()" style="display: inline-flex; align-items: center; gap: 6px; background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; margin-top: 4px; box-shadow: 0 2px 5px rgba(16,185,129,0.3);">
                             <span>📞</span> Call Now
                         </a>
                     </div>
@@ -1083,105 +1083,137 @@
             </div>
         </div>
 
-        <!-- CRM Leads Dashboard Panel -->
-        <section class="detail-panel" id="crm-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow-y: auto; overflow-x: hidden; height: 100%; min-height: 0; padding: 0.75rem 1rem;">
-            <!-- Header Bar -->
-            <div class="crm-header-card">
-                <div class="crm-header-left">
-                    <span class="crm-title">
-                        <span>📋</span> CRM Leads
-                    </span>
-                    <span id="crm-live-pill" class="crm-live-pill" title="Updates automatically whenever a WhatsApp message arrives">
-                        <span class="crm-live-dot"></span> Auto-Sync Live
-                    </span>
-                    <span id="crm-showing-count" class="crm-count-pill">0 Leads</span>
-                </div>
-                <div class="crm-header-actions">
-                    <button type="button" onclick="openCrmAddModal()" class="crm-action-btn crm-action-add">➕ Add Lead</button>
-                    <button type="button" onclick="openExportExcelModal()" class="crm-action-btn crm-action-export">📊 Export Excel</button>
-                    <button type="button" onclick="fetchLeads()" class="crm-action-btn">🔄 Refresh</button>
-                </div>
-                <button type="button" onclick="hideCrmPanel()" class="panel-top-close-btn" title="Close CRM">✕</button>
-            </div>
-
-            <!-- Live Score Summary Cards -->
-            <div class="crm-stats-grid">
-                <button type="button" class="crm-stat-card crm-stat-total" onclick="setCrmFilter('ALL')">
-                    <div class="crm-stat-label">Total Leads</div>
-                    <div id="crm-stat-total" class="crm-stat-value">0</div>
-                </button>
-                <button type="button" class="crm-stat-card crm-stat-high" onclick="setCrmFilter('HIGH')">
-                    <div class="crm-stat-label">High Score (75+)</div>
-                    <div id="crm-stat-high" class="crm-stat-value">0</div>
-                </button>
-                <button type="button" class="crm-stat-card crm-stat-medium" onclick="setCrmFilter('MEDIUM')">
-                    <div class="crm-stat-label">Medium (45–74)</div>
-                    <div id="crm-stat-medium" class="crm-stat-value">0</div>
-                </button>
-                <button type="button" class="crm-stat-card crm-stat-low" onclick="setCrmFilter('LOW')">
-                    <div class="crm-stat-label">Low (0–44)</div>
-                    <div id="crm-stat-low" class="crm-stat-value">0</div>
-                </button>
-                <button type="button" class="crm-stat-card crm-stat-notcalled" onclick="setCrmFilter('NOT_CALLED')">
-                    <div class="crm-stat-label">Not Called</div>
-                    <div id="crm-stat-notcalled" class="crm-stat-value">0</div>
-                </button>
-            </div>
-
-            <!-- Main CRM Card: Search, Filters, Sort & Auto-Updating Leads List -->
-            <div class="crm-table-card">
-                <div class="crm-toolbar">
-                    <div class="crm-search-box">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px; color: var(--text-secondary); flex-shrink: 0;">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                        </svg>
-                        <input type="text" id="crm-search-input" placeholder="Search by name, phone number, business, or message..." oninput="onCrmSearchInput(this.value)">
-                        <button type="button" id="crm-search-clear" onclick="clearCrmSearch()" style="display: none;">✕</button>
+        <!-- Standard CRM Pipeline Panel -->
+        <section class="detail-panel" id="crm-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow-y: auto; overflow-x: hidden; height: 100%; min-height: 0;">
+            <div class="crm-pipeline-shell">
+                <!-- Clean Executive Header -->
+                <div class="crm-pipe-header">
+                    <div class="crm-pipe-title-block">
+                        <div class="crm-pipe-title-row">
+                            <h1 class="crm-pipe-title">CRM Pipeline</h1>
+                            <span id="crm-live-pill" class="crm-live-pill" title="Updates automatically whenever a WhatsApp message arrives">
+                                <span class="crm-live-dot"></span> Live
+                            </span>
+                            <span id="crm-showing-count" class="crm-count-pill">0 Leads</span>
+                        </div>
+                        <p class="crm-pipe-subtitle">Manage your leads, ad enquiries, and follow-up stages.</p>
                     </div>
+                    <div class="crm-pipe-actions">
+                        <button type="button" onclick="openExportExcelModal()" class="crm-pipe-btn crm-pipe-btn-outline">Export Excel</button>
+                        <button type="button" onclick="fetchLeads()" class="crm-pipe-btn crm-pipe-btn-outline">Refresh</button>
+                        <button type="button" onclick="openCrmAddModal()" class="crm-pipe-btn crm-pipe-btn-primary">+ Add Lead</button>
+                        <button type="button" onclick="hideCrmPanel()" class="crm-pipe-close-btn" title="Close CRM">✕</button>
+                    </div>
+                </div>
 
-                    <div class="crm-toolbar-right">
-                        <div class="crm-filter-chips" id="crm-filter-chips">
-                            <button type="button" id="crm-chip-ALL" class="crm-filter-chip active" onclick="setCrmFilter('ALL')">All</button>
-                            <button type="button" id="crm-chip-HIGH" class="crm-filter-chip" onclick="setCrmFilter('HIGH')">⭐ High (75+)</button>
-                            <button type="button" id="crm-chip-MEDIUM" class="crm-filter-chip" onclick="setCrmFilter('MEDIUM')">Medium (45–74)</button>
-                            <button type="button" id="crm-chip-LOW" class="crm-filter-chip" onclick="setCrmFilter('LOW')">Low (0–44)</button>
-                            <button type="button" id="crm-chip-NOT_CALLED" class="crm-filter-chip" onclick="setCrmFilter('NOT_CALLED')">Not Called</button>
-                            <button type="button" id="crm-chip-NOT_TAKEN" class="crm-filter-chip" onclick="setCrmFilter('NOT_TAKEN')">Not Taken</button>
-                            <button type="button" id="crm-chip-CALLED" class="crm-filter-chip" onclick="setCrmFilter('CALLED')">Called</button>
-                            <button type="button" id="crm-chip-SPAM" class="crm-filter-chip" onclick="setCrmFilter('SPAM')">🚫 Spam</button>
+                <!-- Today's Follow-Ups Highlight Box (Shown automatically when follow-ups are due today or overdue) -->
+                <div id="crm-followups-box" class="crm-followups-box" style="display: none;">
+                    <div class="crm-followups-head">
+                        <div>
+                            <div class="crm-followups-title">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 17px; height: 17px; color: #dc2626; flex-shrink: 0;">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
+                                </svg>
+                                <span>Today's Follow-Ups</span>
+                                <span id="crm-followups-count" class="crm-followups-count-badge">0</span>
+                            </div>
+                            <div class="crm-followups-sub" id="crm-followups-subtitle">Across all segments</div>
+                        </div>
+                        <button type="button" id="crm-followups-toggle-btn" class="crm-followups-toggle" onclick="toggleUpcomingFollowups()">Show Upcoming</button>
+                    </div>
+                    <div id="crm-followups-cards" class="crm-followups-cards"></div>
+                </div>
+
+                <!-- Source Category Tabs (All / Ad Leads / WhatsApp / Manual) -->
+                <div class="crm-source-tabs" id="crm-source-tabs">
+                    <button type="button" id="crm-src-ALL" class="crm-source-tab active" onclick="setCrmSourceTab('ALL')">
+                        All Leads <span id="crm-src-count-ALL" class="crm-tab-badge">0</span>
+                    </button>
+                    <button type="button" id="crm-src-AD" class="crm-source-tab" onclick="setCrmSourceTab('AD')">
+                        Ad Leads <span id="crm-src-count-AD" class="crm-tab-badge">0</span>
+                    </button>
+                    <button type="button" id="crm-src-WHATSAPP" class="crm-source-tab" onclick="setCrmSourceTab('WHATSAPP')">
+                        WhatsApp Leads <span id="crm-src-count-WHATSAPP" class="crm-tab-badge">0</span>
+                    </button>
+                    <button type="button" id="crm-src-MANUAL" class="crm-source-tab" onclick="setCrmSourceTab('MANUAL')">
+                        Manual Leads <span id="crm-src-count-MANUAL" class="crm-tab-badge">0</span>
+                    </button>
+                </div>
+
+                <!-- Color-Coded Pipeline Stage Pills with Live Counts -->
+                <div class="crm-stage-pills" id="crm-stage-pills">
+                    <button type="button" id="crm-stage-ALL" class="crm-stage-pill stage-all active" onclick="setCrmFilter('ALL')">All <span class="crm-pill-count" id="crm-stage-cnt-ALL">0</span></button>
+                    <button type="button" id="crm-stage-NEW_LEAD" class="crm-stage-pill stage-new" onclick="setCrmFilter('NEW_LEAD')">New Lead <span class="crm-pill-count" id="crm-stage-cnt-NEW_LEAD">0</span></button>
+                    <button type="button" id="crm-stage-CALLED_NO_RESPONSE" class="crm-stage-pill stage-noresp" onclick="setCrmFilter('CALLED_NO_RESPONSE')">Called, No Response <span class="crm-pill-count" id="crm-stage-cnt-CALLED_NO_RESPONSE">0</span></button>
+                    <button type="button" id="crm-stage-CONTACTED" class="crm-stage-pill stage-contacted" onclick="setCrmFilter('CONTACTED')">Contacted <span class="crm-pill-count" id="crm-stage-cnt-CONTACTED">0</span></button>
+                    <button type="button" id="crm-stage-CONNECTED_WHATSAPP" class="crm-stage-pill stage-whatsapp" onclick="setCrmFilter('CONNECTED_WHATSAPP')">Connected via WhatsApp <span class="crm-pill-count" id="crm-stage-cnt-CONNECTED_WHATSAPP">0</span></button>
+                    <button type="button" id="crm-stage-INTERESTED" class="crm-stage-pill stage-interested" onclick="setCrmFilter('INTERESTED')">Interested <span class="crm-pill-count" id="crm-stage-cnt-INTERESTED">0</span></button>
+                    <button type="button" id="crm-stage-FOLLOW_UP" class="crm-stage-pill stage-followup" onclick="setCrmFilter('FOLLOW_UP')">Follow-Up Needed <span class="crm-pill-count" id="crm-stage-cnt-FOLLOW_UP">0</span></button>
+                    <button type="button" id="crm-stage-QUOTATION_SENT" class="crm-stage-pill stage-quotation" onclick="setCrmFilter('QUOTATION_SENT')">Quotation Sent <span class="crm-pill-count" id="crm-stage-cnt-QUOTATION_SENT">0</span></button>
+                    <button type="button" id="crm-stage-AWAITING_DECISION" class="crm-stage-pill stage-awaiting" onclick="setCrmFilter('AWAITING_DECISION')">Awaiting Decision <span class="crm-pill-count" id="crm-stage-cnt-AWAITING_DECISION">0</span></button>
+                    <button type="button" id="crm-stage-TOKEN_RECEIVED" class="crm-stage-pill stage-token" onclick="setCrmFilter('TOKEN_RECEIVED')">Token Received <span class="crm-pill-count" id="crm-stage-cnt-TOKEN_RECEIVED">0</span></button>
+                    <button type="button" id="crm-stage-CONVERTED" class="crm-stage-pill stage-converted" onclick="setCrmFilter('CONVERTED')">Converted (Deal Won) <span class="crm-pill-count" id="crm-stage-cnt-CONVERTED">0</span></button>
+                    <button type="button" id="crm-stage-NOT_INTERESTED" class="crm-stage-pill stage-lost" onclick="setCrmFilter('NOT_INTERESTED')">Not Interested (Deal Lost) <span class="crm-pill-count" id="crm-stage-cnt-NOT_INTERESTED">0</span></button>
+                    <button type="button" id="crm-stage-SPAM" class="crm-stage-pill stage-spam" onclick="setCrmFilter('SPAM')">Spam <span class="crm-pill-count" id="crm-stage-cnt-SPAM">0</span></button>
+                </div>
+
+                <!-- Main White Pipeline Card -->
+                <div class="crm-table-card">
+                    <!-- Clean Filter Bar -->
+                    <div class="crm-pipe-toolbar">
+                        <div class="crm-search-box">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px; color: var(--text-secondary); flex-shrink: 0;">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                            </svg>
+                            <input type="text" id="crm-search-input" placeholder="Search leads, phone, business, message..." oninput="onCrmSearchInput(this.value)">
+                            <button type="button" id="crm-search-clear" onclick="clearCrmSearch()" style="display: none;">✕</button>
                         </div>
 
-                        <select id="crm-sort-select" class="crm-sort-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
-                            <option value="SCORE_DESC">Sort: Highest Score</option>
-                            <option value="RECENT">Sort: Latest Message</option>
-                            <option value="NEWEST">Sort: Newest Added</option>
-                        </select>
+                        <div class="crm-pipe-filters">
+                            <select id="crm-sort-select" class="crm-pipe-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
+                                <option value="RECENT">⇅ Latest Activity</option>
+                                <option value="NEWEST">⇅ Added Time: Newest First</option>
+                                <option value="SCORE_DESC">⇅ Highest Priority Score</option>
+                                <option value="NAME_ASC">⇅ Name: A–Z</option>
+                            </select>
+
+                            <select id="crm-priority-select" class="crm-pipe-select" onchange="onCrmPriorityChange(this.value)" title="Filter by Priority">
+                                <option value="ALL">All Priorities</option>
+                                <option value="HIGH">High Priority (75+)</option>
+                                <option value="MEDIUM">Medium (45–74)</option>
+                                <option value="LOW">Low (0–44)</option>
+                            </select>
+
+                            <select id="crm-month-select" class="crm-pipe-select" onchange="onCrmMonthChange(this.value)" title="Filter by Month">
+                                <option value="ALL">All Months</option>
+                            </select>
+                        </div>
                     </div>
-                </div>
 
-                <!-- Desktop Table View -->
-                <div class="crm-table-wrapper">
-                    <table class="crm-table">
-                        <thead>
-                            <tr>
-                                <th style="width: 24%;">Lead (Name &amp; Number)</th>
-                                <th style="width: 18%;">Score (0–100)</th>
-                                <th style="width: 26%;">Interest &amp; Last Message</th>
-                                <th style="width: 13%;">Call Status</th>
-                                <th style="width: 9%;">Updated</th>
-                                <th style="width: 10%; text-align: right;">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="crm-table-body">
-                            <tr>
-                                <td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">Loading leads...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                    <!-- Desktop Pipeline Table -->
+                    <div class="crm-table-wrapper">
+                        <table class="crm-table crm-pipe-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 64px;">#</th>
+                                    <th style="width: 120px;">Added Date</th>
+                                    <th style="width: 24%;">Lead Info</th>
+                                    <th style="width: 25%;">Status</th>
+                                    <th style="width: 25%;">Message</th>
+                                    <th style="width: 145px; text-align: right;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="crm-table-body">
+                                <tr>
+                                    <td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">Loading leads...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
 
-                <!-- Mobile Card List View -->
-                <div id="crm-mobile-list" class="crm-mobile-list"></div>
+                    <!-- Mobile Card List View -->
+                    <div id="crm-mobile-list" class="crm-mobile-list"></div>
+                </div>
             </div>
         </section>
 
@@ -1269,14 +1301,37 @@
                     </select>
                 </div>
                 <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Status</label>
-                    <select id="crm-edit-call-status" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                        <option value="NOT_CALLED">Not Called</option>
-                        <option value="CALLED">✓ Called</option>
-                        <option value="NOT_TAKEN">📵 Not Taken</option>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pipeline Stage</label>
+                    <select id="crm-edit-stage" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="NEW_LEAD">New Lead</option>
+                        <option value="CALLED_NO_RESPONSE">Called, No Response</option>
+                        <option value="CONTACTED">Contacted</option>
+                        <option value="CONNECTED_WHATSAPP">Connected via WhatsApp</option>
+                        <option value="INTERESTED">Interested</option>
+                        <option value="FOLLOW_UP">Follow-Up Needed</option>
+                        <option value="QUOTATION_SENT">Quotation Sent</option>
+                        <option value="AWAITING_DECISION">Awaiting Decision</option>
+                        <option value="TOKEN_RECEIVED">Token Received</option>
+                        <option value="CONVERTED">Converted (Deal Won)</option>
+                        <option value="NOT_INTERESTED">Not Interested (Deal Lost)</option>
+                        <option value="SPAM">Spam</option>
                     </select>
                 </div>
             </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;" class="crm-modal-grid-2">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Follow-Up Date (Optional)</label>
+                    <input type="date" id="crm-edit-followup-date" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                        <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">Follow-Up Time</label>
+                        <button type="button" onclick="clearEditFollowupFields()" style="background: none; border: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Clear</button>
+                    </div>
+                    <input type="time" id="crm-edit-followup-time" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <input type="hidden" id="crm-edit-call-status" value="NOT_CALLED">
             <div style="width: 100%; margin-bottom: 1rem;">
                 <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Notes / Requirements</label>
                 <textarea id="crm-edit-notes" rows="2" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; resize: vertical; box-sizing: border-box;"></textarea>
@@ -1285,6 +1340,176 @@
             <div style="display: flex; justify-content: flex-end; gap: 8px; width: 100%;">
                 <button type="button" onclick="closeCrmEditModal()" class="btn-cancel" style="padding: 8px 16px;">Cancel</button>
                 <button type="button" id="crm-edit-save-btn" onclick="saveCrmLeadEdit()" class="primary-btn" style="background: #00a884; padding: 8px 18px; width: auto;">💾 Save Lead</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CRM Lead Details Sheet / Modal (Tap any customer row to inspect details) -->
+    <div id="crm-detail-modal" class="modal-overlay" style="display: none; z-index: 100018;" onclick="if (event.target === this) closeCrmDetailModal();">
+        <div class="modal-content crm-sheet-modal">
+            <div class="crm-sheet-header">
+                <div style="min-width: 0; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                        <h3 id="crm-dt-name" style="margin: 0; font-size: 1.08rem; font-weight: 800; color: var(--text-primary);">Customer Name</h3>
+                        <span id="crm-dt-prio" class="crm-priority-ribbon prio-medium">MEDIUM</span>
+                        <span id="crm-dt-score" style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary);">50/100</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px;">
+                        <span id="crm-dt-phone" style="font-size: 0.82rem; color: var(--text-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">+91 00000 00000</span>
+                        <span id="crm-dt-source"></span>
+                        <span id="crm-dt-added" style="font-size: 0.74rem; color: var(--text-secondary);"></span>
+                    </div>
+                </div>
+                <button type="button" onclick="closeCrmDetailModal()" class="crm-sheet-close" aria-label="Close">✕</button>
+            </div>
+
+            <div class="crm-sheet-body">
+                <!-- Inline Stage Selector -->
+                <div class="crm-dt-section">
+                    <div class="crm-dt-label">Pipeline Stage</div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <select id="crm-dt-stage-select" class="crm-stage-select stage-new" style="max-width: 100%; flex: 1; padding: 7px 10px; font-size: 0.84rem; margin-bottom: 0;" onchange="onDetailStageChange(this.value, this)"></select>
+                        <button type="button" class="crm-pipe-btn crm-pipe-btn-outline" style="padding: 6px 11px; font-size: 0.78rem;" onclick="openPostCallFromDetail()">📅 Follow-Up / Call Note</button>
+                    </div>
+                </div>
+
+                <!-- Active Follow-Up Banner (if scheduled) -->
+                <div id="crm-dt-followup-banner" class="crm-dt-followup-banner" style="display: none;">
+                    <div style="min-width: 0; flex: 1;">
+                        <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #b45309;">Scheduled Follow-Up</div>
+                        <div id="crm-dt-followup-text" style="font-size: 0.86rem; font-weight: 700; color: var(--text-primary); margin-top: 2px;"></div>
+                    </div>
+                    <button type="button" id="crm-dt-followup-done-btn" class="crm-mini-btn" style="background: #10b981; color: #fff; border-color: #10b981;" onclick="markDetailFollowupDone()">✓ Done</button>
+                </div>
+
+                <!-- Lead Metadata Grid -->
+                <div class="crm-dt-grid">
+                    <div class="crm-dt-field">
+                        <div class="crm-dt-label">Business / Company</div>
+                        <div id="crm-dt-business" class="crm-dt-val">-</div>
+                    </div>
+                    <div class="crm-dt-field">
+                        <div class="crm-dt-label">Location</div>
+                        <div id="crm-dt-location" class="crm-dt-val">-</div>
+                    </div>
+                    <div class="crm-dt-field">
+                        <div class="crm-dt-label">Service / Interest</div>
+                        <div id="crm-dt-service" class="crm-dt-val">-</div>
+                    </div>
+                    <div class="crm-dt-field">
+                        <div class="crm-dt-label">Budget &amp; Timeline</div>
+                        <div id="crm-dt-budget" class="crm-dt-val">-</div>
+                    </div>
+                </div>
+
+                <!-- Last WhatsApp Message -->
+                <div class="crm-dt-section">
+                    <div class="crm-dt-label">Last Message</div>
+                    <div id="crm-dt-message" class="crm-dt-box">No messages yet</div>
+                </div>
+
+                <!-- Customer Call Notes (CRM Only) -->
+                <div class="crm-dt-section">
+                    <div class="crm-dt-label">CRM Call Notes / Customer Remarks</div>
+                    <div id="crm-dt-notes" class="crm-dt-box crm-dt-notes-box">No notes added yet.</div>
+                </div>
+            </div>
+
+            <div class="crm-sheet-footer">
+                <button type="button" id="crm-dt-chat-btn" class="crm-pipe-btn crm-pipe-btn-primary" style="background: #00a884; border-color: #00a884; flex: 1;">💬 Chat</button>
+                <a id="crm-dt-call-btn" href="tel:" class="crm-pipe-btn crm-pipe-btn-outline" style="color: #047857; border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.1); flex: 1; text-decoration: none;">📞 Call</a>
+                <button type="button" id="crm-dt-edit-btn" class="crm-pipe-btn crm-pipe-btn-outline" style="flex: 0.8;">✏️ Edit</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Post-Call CRM Update Modal (Auto-opens after returning from a phone call) -->
+    <div id="post-call-modal" class="modal-overlay" style="display: none; z-index: 100025;">
+        <div class="modal-content crm-sheet-modal post-call-sheet">
+            <div class="crm-sheet-header">
+                <div style="min-width: 0; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 7px;">
+                        <span class="pc-header-icon">📞</span>
+                        <h3 style="margin: 0; font-size: 1.05rem; font-weight: 800; color: var(--text-primary);">Post-Call Update</h3>
+                    </div>
+                    <div id="pc-lead-subtitle" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px; font-weight: 600;">Customer · +91 00000 00000</div>
+                </div>
+                <button type="button" onclick="closePostCallModal()" class="crm-sheet-close" aria-label="Close">✕</button>
+            </div>
+
+            <div class="crm-sheet-body">
+                <input type="hidden" id="pc-lead-id">
+
+                <!-- Step 1: Call Outcome -->
+                <div class="crm-dt-section">
+                    <div class="crm-dt-label">1. Call Result</div>
+                    <div class="pc-outcome-grid">
+                        <button type="button" id="pc-outcome-not-taken" class="pc-outcome-btn" onclick="selectPostCallOutcome('NOT_TAKEN')">
+                            <span style="font-size: 1.15rem;">📵</span>
+                            <div>
+                                <div class="pc-outcome-title">Not Taken</div>
+                                <div class="pc-outcome-sub">No answer / busy</div>
+                            </div>
+                        </button>
+                        <button type="button" id="pc-outcome-answered" class="pc-outcome-btn active" onclick="selectPostCallOutcome('ANSWERED')">
+                            <span style="font-size: 1.15rem;">✅</span>
+                            <div>
+                                <div class="pc-outcome-title">Call Taken</div>
+                                <div class="pc-outcome-sub">Spoke with customer</div>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step 2: CRM Stage Selection (when Call Taken) -->
+                <div id="pc-stage-section" class="crm-dt-section">
+                    <div class="crm-dt-label">2. Customer Interest / CRM Stage</div>
+                    <div id="pc-stage-chips" class="pc-stage-chips">
+                        <button type="button" class="pc-stage-chip stage-interested" data-stage="INTERESTED" onclick="selectPostCallStage('INTERESTED')">Interested</button>
+                        <button type="button" class="pc-stage-chip stage-followup" data-stage="FOLLOW_UP" onclick="selectPostCallStage('FOLLOW_UP')">Follow-Up Needed</button>
+                        <button type="button" class="pc-stage-chip stage-contacted" data-stage="CONTACTED" onclick="selectPostCallStage('CONTACTED')">Contacted</button>
+                        <button type="button" class="pc-stage-chip stage-quotation" data-stage="QUOTATION_SENT" onclick="selectPostCallStage('QUOTATION_SENT')">Quotation Sent</button>
+                        <button type="button" class="pc-stage-chip stage-awaiting" data-stage="AWAITING_DECISION" onclick="selectPostCallStage('AWAITING_DECISION')">Awaiting Decision</button>
+                        <button type="button" class="pc-stage-chip stage-token" data-stage="TOKEN_RECEIVED" onclick="selectPostCallStage('TOKEN_RECEIVED')">Token Received</button>
+                        <button type="button" class="pc-stage-chip stage-converted" data-stage="CONVERTED" onclick="selectPostCallStage('CONVERTED')">Converted (Won)</button>
+                        <button type="button" class="pc-stage-chip stage-lost" data-stage="NOT_INTERESTED" onclick="selectPostCallStage('NOT_INTERESTED')">Not Interested</button>
+                    </div>
+                </div>
+
+                <!-- Step 3: Follow-Up Date & Time -->
+                <div id="pc-followup-section" class="crm-dt-section">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                        <div class="crm-dt-label" style="margin: 0;">3. Follow-Up Date &amp; Time <span id="pc-followup-req-tag" style="color: #d97706; font-weight: 700;"></span></div>
+                        <button type="button" onclick="clearPostCallFollowup()" style="background: none; border: none; color: var(--text-secondary); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Clear</button>
+                    </div>
+                    <div class="pc-preset-row">
+                        <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('2H')">In 2 hrs</button>
+                        <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('TODAY_5PM')">Today 5 PM</button>
+                        <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('TOMORROW_10AM')">Tomorrow 10 AM</button>
+                        <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('3D')">In 3 Days</button>
+                        <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('7D')">Next Week</button>
+                    </div>
+                    <div class="pc-datetime-grid">
+                        <input type="date" id="pc-followup-date" class="pc-input">
+                        <input type="time" id="pc-followup-time" class="pc-input">
+                    </div>
+                </div>
+
+                <!-- Step 4: Customer Remarks (CRM Only) -->
+                <div class="crm-dt-section">
+                    <div class="crm-dt-label">4. What did the customer say?</div>
+                    <textarea id="pc-notes" rows="3" class="pc-input" placeholder="e.g. Interested in 5 autos in Kochi, asked to call back Tuesday evening..."></textarea>
+                </div>
+
+                <div class="pc-crm-only-hint">
+                    Saved in <strong>CRM Pipeline &amp; Today's Follow-Ups</strong> only. WhatsApp chat only reflects Called / Not Taken status.
+                </div>
+                <div id="pc-error" style="display: none; padding: 8px 10px; border-radius: 8px; background: #fee2e2; color: #b91c1c; font-size: 0.8rem; font-weight: 600;"></div>
+            </div>
+
+            <div class="crm-sheet-footer">
+                <button type="button" onclick="closePostCallModal()" class="crm-pipe-btn crm-pipe-btn-outline" style="flex: 0.6;">Skip</button>
+                <button type="button" id="pc-save-btn" onclick="savePostCallUpdate()" class="crm-pipe-btn crm-pipe-btn-primary" style="background: #00a884; border-color: #00a884; flex: 1.4;">💾 Save to CRM</button>
             </div>
         </div>
     </div>
@@ -1882,7 +2107,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=59"></script>
+    <script src="app.js?v=63"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

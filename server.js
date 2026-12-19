@@ -786,16 +786,18 @@ function normalizeLeadRecord(raw) {
 }
 
 app.get('/api/admin/leads', async (req, res) => {
+  const getMsgTime = (l) => new Date(l.last_message_at || l.updated_at || l.created_at || 0).getTime();
   try {
     const snapshot = await db.collection('leads').orderBy('updated_at', 'desc').get();
     const data = snapshot.docs.map(doc => normalizeLeadRecord({ id: doc.id, ...doc.data() }));
+    data.sort((a, b) => getMsgTime(b) - getMsgTime(a));
     res.json(data);
   } catch (error) {
     console.warn('[Admin] Failed with orderBy updated_at, trying unordered get:', error.message);
     try {
       const snap = await db.collection('leads').get();
       const fallbackData = snap.docs.map(doc => normalizeLeadRecord({ id: doc.id, ...doc.data() }));
-      fallbackData.sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
+      fallbackData.sort((a, b) => getMsgTime(b) - getMsgTime(a));
       return res.json(fallbackData);
     } catch (e2) {
       console.error('[Admin] Could not read leads from database:', e2.message);
@@ -819,6 +821,9 @@ app.post('/api/admin/leads', async (req, res) => {
       location,
       source,
       call_status,
+      crm_stage,
+      followup_at,
+      followup_done,
       notes,
       requirements
     } = req.body || {};
@@ -855,9 +860,31 @@ app.post('/api/admin/leads', async (req, res) => {
     const tier = score >= 75 ? 'HIGH' : (score >= 45 ? 'MEDIUM' : 'LOW');
 
     const validCallStatuses = ['NOT_CALLED', 'CALLED', 'NOT_TAKEN'];
-    const normalizedCallStatus = validCallStatuses.includes(String(call_status || '').toUpperCase())
+    const validStages = [
+      'NEW_LEAD', 'CALLED_NO_RESPONSE', 'CONTACTED', 'CONNECTED_WHATSAPP',
+      'INTERESTED', 'FOLLOW_UP', 'QUOTATION_SENT', 'AWAITING_DECISION',
+      'TOKEN_RECEIVED', 'CONVERTED', 'NOT_INTERESTED', 'SPAM'
+    ];
+    let normalizedStage = validStages.includes(String(crm_stage || '').toUpperCase())
+      ? String(crm_stage).toUpperCase()
+      : null;
+
+    let normalizedCallStatus = validCallStatuses.includes(String(call_status || '').toUpperCase())
       ? String(call_status).toUpperCase()
       : 'NOT_CALLED';
+
+    if (!normalizedStage) {
+      normalizedStage = normalizedCallStatus === 'CALLED'
+        ? 'CONTACTED'
+        : (normalizedCallStatus === 'NOT_TAKEN' ? 'CALLED_NO_RESPONSE' : 'NEW_LEAD');
+    } else if (!call_status) {
+      if (normalizedStage === 'CALLED_NO_RESPONSE') normalizedCallStatus = 'NOT_TAKEN';
+      else if (['CONTACTED', 'INTERESTED', 'FOLLOW_UP', 'QUOTATION_SENT', 'AWAITING_DECISION', 'TOKEN_RECEIVED', 'CONVERTED', 'NOT_INTERESTED'].includes(normalizedStage)) {
+        normalizedCallStatus = 'CALLED';
+      } else if (normalizedStage === 'NEW_LEAD') {
+        normalizedCallStatus = 'NOT_CALLED';
+      }
+    }
 
     const validSources = ['MANUAL', 'PHONE_CALL', 'WALK_IN', 'REFERRAL', 'WHATSAPP', 'META_AD', 'WEBSITE'];
     const normalizedSource = validSources.includes(String(source || '').toUpperCase())
@@ -865,13 +892,24 @@ app.post('/api/admin/leads', async (req, res) => {
       : 'MANUAL';
 
     const nowIso = new Date().toISOString();
+    let normalizedFollowupAt = null;
+    if (followup_at) {
+      const parsedFu = new Date(followup_at);
+      if (!Number.isNaN(parsedFu.getTime())) {
+        normalizedFollowupAt = parsedFu.toISOString();
+      }
+    }
     const newLeadData = {
       customer_name: cleanName.slice(0, 120),
       phone_number: digits,
       email: String(email || '').trim().slice(0, 160) || null,
       lead_score: score,
       score_tier: tier,
-      lead_status: tier,
+      lead_status: normalizedStage === 'SPAM' ? 'SPAM' : tier,
+      is_spam: normalizedStage === 'SPAM',
+      crm_stage: normalizedStage,
+      followup_at: normalizedFollowupAt,
+      followup_done: normalizedFollowupAt ? Boolean(followup_done) : false,
       business_type: String(business_type || '').trim().slice(0, 160),
       service_required: String(service_required || '').trim().slice(0, 160),
       budget: String(budget || '').trim().slice(0, 120),
@@ -918,6 +956,10 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       location,
       source,
       call_status,
+      crm_stage,
+      followup_at,
+      followup_done,
+      last_call_outcome,
       notes
     } = req.body || {};
     const updates = {};
@@ -953,13 +995,70 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       updates.called = cs === 'CALLED';
       updates.called_at = cs === 'CALLED' ? new Date().toISOString() : null;
     }
+    const validStages = [
+      'NEW_LEAD', 'CALLED_NO_RESPONSE', 'CONTACTED', 'CONNECTED_WHATSAPP',
+      'INTERESTED', 'FOLLOW_UP', 'QUOTATION_SENT', 'AWAITING_DECISION',
+      'TOKEN_RECEIVED', 'CONVERTED', 'NOT_INTERESTED', 'SPAM'
+    ];
+    if (crm_stage !== undefined && validStages.includes(String(crm_stage).toUpperCase())) {
+      const st = String(crm_stage).toUpperCase();
+      updates.crm_stage = st;
+      if (st === 'SPAM') {
+        updates.is_spam = true;
+        updates.lead_status = 'SPAM';
+      } else {
+        updates.is_spam = false;
+        if (existing.lead_status === 'SPAM') {
+          updates.lead_status = updates.score_tier || existing.score_tier || 'MEDIUM';
+        }
+        // Keep call_status naturally synced when changed directly from CRM pipeline
+        if (call_status === undefined) {
+          if (st === 'NEW_LEAD') {
+            updates.call_status = 'NOT_CALLED';
+            updates.called = false;
+            updates.called_at = null;
+          } else if (st === 'CALLED_NO_RESPONSE') {
+            updates.call_status = 'NOT_TAKEN';
+            updates.called = false;
+            updates.called_at = null;
+          } else if (['CONTACTED', 'INTERESTED', 'FOLLOW_UP', 'QUOTATION_SENT', 'AWAITING_DECISION', 'TOKEN_RECEIVED', 'CONVERTED', 'NOT_INTERESTED'].includes(st)) {
+            updates.call_status = 'CALLED';
+            updates.called = true;
+            updates.called_at = existing.called_at || new Date().toISOString();
+          }
+        }
+      }
+    }
+    if (followup_at !== undefined) {
+      if (!followup_at) {
+        updates.followup_at = null;
+        updates.followup_done = false;
+      } else {
+        const parsedFu = new Date(followup_at);
+        if (!Number.isNaN(parsedFu.getTime())) {
+          updates.followup_at = parsedFu.toISOString();
+          updates.followup_done = false;
+        }
+      }
+    }
+    if (followup_done !== undefined) {
+      updates.followup_done = Boolean(followup_done);
+    }
+    if (last_call_outcome !== undefined) {
+      updates.last_call_outcome = String(last_call_outcome || '').trim().slice(0, 40) || null;
+      updates.last_call_at = new Date().toISOString();
+    }
+    if (updates.crm_stage && ['CONVERTED', 'NOT_INTERESTED', 'SPAM'].includes(updates.crm_stage) && followup_at === undefined) {
+      updates.followup_done = true;
+    }
     if (notes !== undefined) updates.crm_notes = String(notes).trim().slice(0, 500);
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields provided to update.' });
     }
 
-    updates.updated_at = new Date().toISOString();
+    // Save crm_updated_at without bumping updated_at so CRM edits/calls never push old chats to the top of WhatsApp Chats
+    updates.crm_updated_at = new Date().toISOString();
     await leadRef.update(updates);
 
     const merged = normalizeLeadRecord({ id, ...existing, ...updates });
@@ -1017,12 +1116,20 @@ app.post('/api/admin/leads/:id/called', async (req, res) => {
       nextCallStatus = newCalledStatus ? 'CALLED' : 'NOT_CALLED';
     }
 
-    await leadRef.update({
+    const currentStage = String(doc.data().crm_stage || '').toUpperCase();
+    const updatePayload = {
       called: newCalledStatus,
       call_status: nextCallStatus,
       called_at: newCalledStatus ? new Date().toISOString() : null
-    });
-    res.json({ success: true, called: newCalledStatus, call_status: nextCallStatus });
+    };
+    if (!currentStage || ['NEW_LEAD', 'CALLED_NO_RESPONSE', 'CONTACTED'].includes(currentStage)) {
+      updatePayload.crm_stage = nextCallStatus === 'NOT_TAKEN'
+        ? 'CALLED_NO_RESPONSE'
+        : (nextCallStatus === 'CALLED' ? 'CONTACTED' : 'NEW_LEAD');
+    }
+
+    await leadRef.update(updatePayload);
+    res.json({ success: true, called: newCalledStatus, call_status: nextCallStatus, crm_stage: updatePayload.crm_stage || currentStage || 'NEW_LEAD' });
   } catch (error) {
     console.error('Error updating call status:', error);
     res.status(500).json({ error: error.message });
@@ -1090,8 +1197,7 @@ app.post('/api/admin/leads/:id/takeover', async (req, res) => {
   try {
     const { id } = req.params;
     await db.collection('leads').doc(id).update({
-      human_needed: true,
-      updated_at: new Date().toISOString()
+      human_needed: true
     });
       
     // Also insert a system message to mark the exact pause time for the 10-minute logic
@@ -1112,8 +1218,7 @@ app.post('/api/admin/leads/:id/resume', async (req, res) => {
   try {
     const { id } = req.params;
     await db.collection('leads').doc(id).update({
-      human_needed: false,
-      updated_at: new Date().toISOString()
+      human_needed: false
     });
       
     await db.collection('conversations').add({
@@ -1298,18 +1403,23 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
     const wamid = await sendWhatsAppMessage(lead.phone_number, text);
 
     // Save to conversation history as admin
+    const msgNow = new Date().toISOString();
     const newMsgRef = await db.collection('conversations').add({
       lead_id: id,
       sender: 'admin',
       message: text,
       wamid: wamid || null,
-      timestamp: new Date().toISOString()
+      timestamp: msgNow
     });
     
-    // Ensure human_needed is true
+    // Update lead's latest message time so chat moves to top like WhatsApp
+    const previewText = String(text || '').length > 50 ? String(text).substring(0, 50) + '...' : String(text || '');
     await db.collection('leads').doc(id).update({
       human_needed: true,
-      updated_at: new Date().toISOString()
+      last_message: previewText,
+      last_message_sender: 'admin',
+      last_message_at: msgNow,
+      updated_at: msgNow
     });
 
     res.json({ success: true, id: newMsgRef.id });
@@ -1391,19 +1501,24 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
     const wamid = await sendWhatsAppMedia(lead.phone_number, type, publicUrl);
 
     // Save to conversation history as admin
+    const mediaNow = new Date().toISOString();
     const textLabel = `[${type.charAt(0).toUpperCase() + type.slice(1)}] ${publicUrl}`;
     const newMsgRef = await db.collection('conversations').add({
       lead_id: id,
       sender: 'admin',
       message: textLabel,
       wamid: wamid || null,
-      timestamp: new Date().toISOString()
+      timestamp: mediaNow
     });
     
-    // Ensure human_needed is true
+    // Update lead's latest message time so chat moves to top like WhatsApp
+    const mediaPreview = type === 'audio' ? '🎤 Voice Note' : (type === 'image' ? '📷 Photo' : (type === 'video' ? '🎥 Video' : '📄 Document'));
     await db.collection('leads').doc(id).update({
       human_needed: true,
-      updated_at: new Date().toISOString()
+      last_message: mediaPreview,
+      last_message_sender: 'admin',
+      last_message_at: mediaNow,
+      updated_at: mediaNow
     });
 
     res.json({ success: true, url: publicUrl, id: newMsgRef.id });

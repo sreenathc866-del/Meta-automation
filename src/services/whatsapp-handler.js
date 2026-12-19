@@ -5,6 +5,14 @@ const { getActiveProfile } = require('./ai-profiles');
 const { sendSystemAlert } = require('./alert-notifier');
 const envManager = require('../config/env-manager');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+const FormData = require('form-data');
+
+const PUBLIC_DIR = path.join(__dirname, '../../public');
+// Cache Meta media IDs for local sample files (Meta media IDs stay valid ~30 days; refresh every 20 days)
+const metaMediaIdCache = new Map();
+const META_MEDIA_CACHE_TTL_MS = 20 * 24 * 60 * 60 * 1000;
 
 const WHATSAPP_ENV_KEYS = [
   'WHATSAPP_ACCESS_TOKEN',
@@ -88,6 +96,7 @@ function resolveLegacyScore(lead) {
 envManager.onEnvChange((event) => {
   if (event.hasAny(WHATSAPP_ENV_KEYS) || event.fileExists === false) {
     photosSentNumbers.clear();
+    metaMediaIdCache.clear();
     incomingTimestampsByPhone.clear();
     recentGreetingStateByPhone.clear();
     const cfg = getWhatsAppConfig();
@@ -145,6 +154,68 @@ async function sendWhatsAppMessage(to, text) {
   }
 }
 
+function resolveLocalPublicFile(mediaUrl) {
+  if (!mediaUrl || typeof mediaUrl !== 'string') return null;
+  let relPath = null;
+  if (mediaUrl.startsWith('/images/')) {
+    relPath = mediaUrl;
+  } else {
+    try {
+      const parsed = new URL(mediaUrl);
+      if (parsed.pathname && parsed.pathname.startsWith('/images/')) {
+        relPath = parsed.pathname;
+      }
+    } catch (e) {}
+  }
+  if (!relPath) return null;
+  const cleanRel = decodeURIComponent(relPath).replace(/^\/+/, '');
+  const fullPath = path.resolve(PUBLIC_DIR, cleanRel);
+  if (!fullPath.startsWith(path.resolve(PUBLIC_DIR))) return null;
+  return fs.existsSync(fullPath) ? fullPath : null;
+}
+
+function guessImageMime(filePath) {
+  const ext = path.extname(filePath || '').toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+async function uploadLocalMediaToMeta(localFilePath, token, phoneId, graphBaseUrl) {
+  const stat = fs.statSync(localFilePath);
+  const cacheKey = `${phoneId}:${localFilePath}:${stat.mtimeMs}`;
+  const cached = metaMediaIdCache.get(cacheKey);
+  if (cached && (Date.now() - cached.uploadedAt) < META_MEDIA_CACHE_TTL_MS) {
+    return cached.mediaId;
+  }
+
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  const mime = guessImageMime(localFilePath);
+  form.append('type', mime);
+  form.append('file', fs.createReadStream(localFilePath), {
+    filename: path.basename(localFilePath),
+    contentType: mime
+  });
+
+  const res = await axios.post(`${graphBaseUrl}/${phoneId}/media`, form, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...form.getHeaders()
+    },
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+    timeout: 20000
+  });
+
+  const mediaId = res.data?.id;
+  if (mediaId) {
+    metaMediaIdCache.set(cacheKey, { mediaId, uploadedAt: Date.now() });
+    console.log(`[WhatsApp] Uploaded local media "${path.basename(localFilePath)}" -> Meta media_id=${mediaId}`);
+  }
+  return mediaId || null;
+}
+
 /**
  * Sends media back to the customer via WhatsApp Cloud API
  * type can be 'image', 'video', 'audio', 'document'
@@ -166,7 +237,21 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
       to: to,
       type: type,
     };
-    payload[type] = { link: mediaUrl };
+
+    // Prefer direct Meta Media Upload for local /images/* files so Meta never fails crawling Render/localhost URLs
+    let uploadedMediaId = null;
+    if (type === 'image') {
+      const localPath = resolveLocalPublicFile(mediaUrl);
+      if (localPath) {
+        try {
+          uploadedMediaId = await uploadLocalMediaToMeta(localPath, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, graphBaseUrl);
+        } catch (upErr) {
+          console.warn('[WhatsApp] Direct media upload failed, falling back to URL link:', upErr.response?.data || upErr.message);
+        }
+      }
+    }
+
+    payload[type] = uploadedMediaId ? { id: uploadedMediaId } : { link: mediaUrl };
 
     const response = await axios.post(
       `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
@@ -179,7 +264,7 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
       }
     );
     const wamid = response.data?.messages?.[0]?.id;
-    console.log(`[WhatsApp] Outbound ${type} sent successfully! Response ID:`, wamid);
+    console.log(`[WhatsApp] Outbound ${type} sent successfully (${uploadedMediaId ? 'media_id' : 'link'})! Response ID:`, wamid);
     return wamid;
   } catch (error) {
     const errMsg = error.response?.data?.error?.message || error.message;
@@ -460,6 +545,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         unread_count: currentUnread + 1,
         last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
         last_message_sender: 'customer',
+        last_message_at: incomingTimestamp,
         updated_at: incomingTimestamp
       };
       if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
@@ -672,12 +758,12 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.log(`[WhatsApp] AI Response was empty. Skipping sending to WhatsApp.`);
   }
 
-  // 4b. Automatically send sample photos ONLY when customer asks for photos OR shows buying interest (75+ score)
+  // 4b. Automatically send sample photos ONLY when customer asks for photos/demo OR shows buying interest (75+ score)
   const effectiveScore = leadData.lead_score !== undefined
     ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
     : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
-  const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|brochure|rate\s*card|models?)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ)/.test(incomingMessage);
+  const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|demo|display|lightboard|brochure|rate\s*card|models?|look\s*like|kanikk\w*)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ|കാണിക്ക|മോഡൽ)/.test(incomingMessage);
   const wantsPhotos = activeProfile.sendSamplePhotos && (
     explicitPhotoRequest ||
     leadData.send_sample_photos ||
@@ -685,37 +771,57 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   );
 
   if (wantsPhotos) {
-    // Mark immediately to prevent duplicate runs from score alone
-    photosSentNumbers.add(phoneNumber);
-    if (lead) {
-      lead.samples_sent = true;
-      db.collection('leads').doc(lead.id).update({ samples_sent: true }).catch(() => {});
-    }
-
-    // Send sample photos in the background so they never block subsequent customer replies
+    // Send sample photo(s) via direct Meta media upload (or link fallback) AND log them into chat conversations
     (async () => {
       try {
         const rawBase = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl || '';
         const isLocalBase = !rawBase || /localhost|127\.0\.0\.1/i.test(rawBase);
         const baseUrl = isLocalBase ? 'https://meta-automation-9mr8.onrender.com' : rawBase.replace(/\/+$/, '');
-        let sampleImages = [];
+        let sampleEntries = [];
         if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
-          sampleImages = activeProfile.sampleImages
-            .map(img => img.startsWith('http') ? img : `${baseUrl}${img}`)
-            .filter(Boolean);
+          sampleEntries = activeProfile.sampleImages
+            .filter(Boolean)
+            .map(img => ({
+              displayUrl: img,
+              sendUrl: img.startsWith('http') ? img : `${baseUrl}${img}`
+            }));
         } else if (activeProfile.id === 'autorickshaw_ads') {
-          sampleImages = [
-            `${baseUrl}/images/autoads_screen_live.jpg`,
-            `${baseUrl}/images/autoads_pricing_proposal.jpg`,
-            `${baseUrl}/images/autoads_malayalam_offer.jpg`
-          ];
+          sampleEntries = [{
+            displayUrl: '/images/autoads_screen_live.jpg',
+            sendUrl: `${baseUrl}/images/autoads_screen_live.jpg`
+          }];
         }
 
-        if (sampleImages.length > 0) {
-          console.log(`[WhatsApp] Automatically sending ${sampleImages.length} sample photo(s) to ${phoneNumber} (first and only time)...`);
-          for (const imgUrl of sampleImages) {
-            await sendWhatsAppMedia(phoneNumber, 'image', imgUrl);
+        if (sampleEntries.length > 0) {
+          console.log(`[WhatsApp] Automatically sending ${sampleEntries.length} sample photo(s) to ${phoneNumber}...`);
+          let sentAny = false;
+          for (const entry of sampleEntries) {
+            const imgWamid = await sendWhatsAppMedia(phoneNumber, 'image', entry.sendUrl);
+            if (imgWamid) {
+              sentAny = true;
+              const imgNow = new Date().toISOString();
+              if (lead) {
+                await db.collection('conversations').add({
+                  lead_id: lead.id,
+                  sender: 'ai',
+                  message: `[Image] ${entry.displayUrl}`,
+                  wamid: imgWamid,
+                  timestamp: imgNow
+                }).catch(() => {});
+                await db.collection('leads').doc(lead.id).update({
+                  samples_sent: true,
+                  last_message: '📷 Sample Photo',
+                  last_message_sender: 'ai',
+                  last_message_at: imgNow,
+                  updated_at: imgNow
+                }).catch(() => {});
+              }
+            }
             await new Promise(res => setTimeout(res, 600));
+          }
+          if (sentAny) {
+            photosSentNumbers.add(phoneNumber);
+            if (lead) lead.samples_sent = true;
           }
         }
       } catch (mediaErr) {
@@ -767,7 +873,9 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       }
 
       if (Object.keys(updates).length > 0) {
-        updates.updated_at = new Date().toISOString();
+        const replyNow = new Date().toISOString();
+        updates.last_message_at = replyNow;
+        updates.updated_at = replyNow;
         await db.collection('leads').doc(lead.id).update(updates);
       }
 

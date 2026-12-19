@@ -471,10 +471,48 @@ let currentFilter = 'INBOX'; // 'INBOX', 'UNREAD', 'HIGH', 'NOT_CALLED', 'NOT_TA
 let currentSearchQuery = '';
 let allLeadsCache = [];
 
-// CRM Page State
-let crmFilter = 'ALL'; // 'ALL', 'HIGH', 'MEDIUM', 'LOW', 'NOT_CALLED', 'NOT_TAKEN', 'CALLED', 'SPAM'
+// CRM Pipeline State
+let crmSourceTab = 'ALL'; // 'ALL', 'AD', 'WHATSAPP', 'MANUAL'
+let crmFilter = 'ALL'; // 'ALL' or any CRM_STAGES key
+let crmPriorityFilter = 'ALL'; // 'ALL', 'HIGH', 'MEDIUM', 'LOW'
+let crmMonthFilter = 'ALL'; // 'ALL' or 'YYYY-MM'
 let crmSearchQuery = '';
-let crmSortMode = 'SCORE_DESC'; // 'SCORE_DESC', 'RECENT', 'NEWEST'
+let crmSortMode = 'RECENT'; // 'RECENT', 'NEWEST', 'SCORE_DESC', 'NAME_ASC'
+let lastCrmMonthsKey = '';
+
+const CRM_STAGES = [
+    { key: 'NEW_LEAD', label: 'New Lead', cssClass: 'stage-new' },
+    { key: 'CALLED_NO_RESPONSE', label: 'Called, No Response', cssClass: 'stage-noresp' },
+    { key: 'CONTACTED', label: 'Contacted', cssClass: 'stage-contacted' },
+    { key: 'CONNECTED_WHATSAPP', label: 'Connected via WhatsApp', cssClass: 'stage-whatsapp' },
+    { key: 'INTERESTED', label: 'Interested', cssClass: 'stage-interested' },
+    { key: 'FOLLOW_UP', label: 'Follow-Up Needed', cssClass: 'stage-followup' },
+    { key: 'QUOTATION_SENT', label: 'Quotation Sent', cssClass: 'stage-quotation' },
+    { key: 'AWAITING_DECISION', label: 'Awaiting Decision', cssClass: 'stage-awaiting' },
+    { key: 'TOKEN_RECEIVED', label: 'Token Received', cssClass: 'stage-token' },
+    { key: 'CONVERTED', label: 'Converted (Deal Won)', cssClass: 'stage-converted' },
+    { key: 'NOT_INTERESTED', label: 'Not Interested (Deal Lost)', cssClass: 'stage-lost' },
+    { key: 'SPAM', label: 'Spam', cssClass: 'stage-spam' }
+];
+const CRM_STAGE_MAP = Object.fromEntries(CRM_STAGES.map((s) => [s.key, s]));
+
+function getLeadCrmStage(lead) {
+    if (!lead) return 'NEW_LEAD';
+    const explicit = String(lead.crm_stage || '').toUpperCase();
+    if (CRM_STAGE_MAP[explicit]) return explicit;
+    if (isLeadSpam(lead)) return 'SPAM';
+    const cs = String(lead.call_status || '').toUpperCase();
+    if (cs === 'NOT_TAKEN') return 'CALLED_NO_RESPONSE';
+    if (cs === 'CALLED' || lead.called === true) return 'CONTACTED';
+    return 'NEW_LEAD';
+}
+
+function getLeadSourceCategory(lead) {
+    const src = String(lead?.source || '').toUpperCase();
+    if (src.includes('META') || src.includes('AD') || src === 'FACEBOOK' || src === 'INSTAGRAM') return 'AD';
+    if (src === 'MANUAL' || src === 'PHONE_CALL' || src === 'WALK_IN' || src === 'REFERRAL' || src === 'WEBSITE') return 'MANUAL';
+    return 'WHATSAPP';
+}
 
 // Score System Helpers (75-100 = High, 45-74 = Medium, 0-44 = Low)
 function getLeadScore(lead) {
@@ -525,16 +563,45 @@ function escapeHtmlSafe(str) {
         .replace(/'/g, '&#39;');
 }
 
+// Format any phone number into strict E.164 format (+<countryCode><number>) so ALL SIM carriers (Jio, Airtel, Vi, BSNL, international) dial reliably
+function formatDialablePhone(raw) {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    const hasPlus = trimmed.startsWith('+');
+    let digits = trimmed.replace(/\D/g, '');
+    if (!digits) return '';
+
+    // Handle international prefix "00" (e.g., 0091... or 00971...)
+    if (digits.startsWith('00') && digits.length > 10) {
+        digits = digits.slice(2);
+    }
+    // Fix common typo "+91 0XXXXXXXXXX" (13 digits starting with 910)
+    if (digits.length === 13 && digits.startsWith('910')) {
+        return `+91${digits.slice(3)}`;
+    }
+    // 11-digit Indian trunk format starting with 0 (e.g., 08129210717)
+    if (digits.length === 11 && digits.startsWith('0')) {
+        return `+91${digits.slice(1)}`;
+    }
+    // 10-digit Indian local mobile number (e.g., 8129210717)
+    if (digits.length === 10) {
+        return `+91${digits}`;
+    }
+    // Already includes country code (e.g., 918129210717, 97334448967, 971501234567, 14155551234)
+    if (hasPlus || digits.length >= 11) {
+        return `+${digits}`;
+    }
+    return digits;
+}
+
 function formatDisplayPhone(raw) {
     if (!raw) return '-';
-    const digits = String(raw).replace(/\D/g, '');
+    const dialable = formatDialablePhone(raw);
+    const digits = dialable.replace(/\D/g, '');
     if (digits.length === 12 && digits.startsWith('91')) {
         return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
     }
-    if (digits.length === 10) {
-        return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
-    }
-    return digits ? `+${digits}` : String(raw);
+    return dialable || String(raw);
 }
 
 const WA_AVATAR_COLORS = ['#00a884', '#0284c7', '#7c3aed', '#d97706', '#db2777', '#059669', '#4f46e5', '#0d9488'];
@@ -586,6 +653,7 @@ async function fetchLeads(silent = false) {
         allLeadsCache = await response.json();
         renderLeads();
         renderCrmPanel();
+        if (typeof checkPendingPostCall === 'function') checkPendingPostCall(true);
         
         // If a lead is currently selected, refresh its conversation and live score/name header
         if (currentLeadId) {
@@ -765,6 +833,10 @@ function renderLeads() {
         });
     }
 
+    // Strict WhatsApp chat order: always sort by actual message timestamp (never by call/CRM edits)
+    const getChatMessageTs = (l) => new Date(l.last_message_at || l.updated_at || l.created_at || 0).getTime();
+    leadsToRender = [...leadsToRender].sort((a, b) => getChatMessageTs(b) - getChatMessageTs(a));
+
     if (leadsToRender.length === 0) {
         listEl.innerHTML = `<div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.9rem;">No chats match this filter.</div>`;
     }
@@ -778,7 +850,7 @@ function renderLeads() {
         card.className = `lead-card ${isActive ? 'active' : ''} ${unreadCount > 0 ? 'unread-lead' : ''}`;
         card.onclick = () => loadLeadDetail(lead);
         
-        const timeStr = formatWhatsAppListDate(lead.updated_at || lead.created_at || Date.now());
+        const timeStr = formatWhatsAppListDate(lead.last_message_at || lead.updated_at || lead.created_at || Date.now());
         
         // Unread badge circle (WhatsApp green)
         const unreadBadgeHtml = unreadCount > 0
@@ -993,7 +1065,11 @@ async function loadLeadDetail(lead) {
     
     // Populate header details + WhatsApp circular avatar
     document.getElementById('detail-name').innerText = lead.customer_name || 'Unknown User';
-    document.getElementById('detail-phone').innerText = lead.phone_number;
+    const detailPhoneEl = document.getElementById('detail-phone');
+    if (detailPhoneEl) {
+        detailPhoneEl.innerText = formatDisplayPhone(lead.phone_number);
+        detailPhoneEl.setAttribute('data-phone', lead.phone_number || '');
+    }
     const detailAvatarEl = document.getElementById('detail-avatar');
     if (detailAvatarEl) {
         const av = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
@@ -1016,13 +1092,13 @@ async function loadLeadDetail(lead) {
     document.getElementById('drawer-name').innerText = lead.customer_name || 'Unknown User';
     const drawerPhoneEl = document.getElementById('drawer-phone');
     if (drawerPhoneEl) {
-        drawerPhoneEl.innerText = lead.phone_number || '';
+        drawerPhoneEl.innerText = formatDisplayPhone(lead.phone_number);
         drawerPhoneEl.setAttribute('data-phone', lead.phone_number || '');
     }
     const drawerCallBtn = document.getElementById('drawer-call-btn');
     if (drawerCallBtn) {
-        const cleanDigits = String(lead.phone_number || '').replace(/[^\d+]/g, '');
-        drawerCallBtn.href = cleanDigits ? `tel:${cleanDigits}` : '#';
+        const dialable = formatDialablePhone(lead.phone_number);
+        drawerCallBtn.href = dialable ? `tel:${dialable}` : '#';
     }
     document.getElementById('drawer-service').innerText = lead.service_required || '-';
     document.getElementById('drawer-timeline').innerText = lead.timeline || '-';
@@ -1079,7 +1155,12 @@ async function toggleAi() {
         }
         
         fetchLeads(); 
-        const lead = {id: currentLeadId, phone_number: document.getElementById('detail-phone').innerText};
+        const detailPhoneEl = document.getElementById('detail-phone');
+        const cachedLead = allLeadsCache.find(l => l.id === currentLeadId);
+        const lead = cachedLead || {
+            id: currentLeadId,
+            phone_number: (detailPhoneEl && (detailPhoneEl.getAttribute('data-phone') || detailPhoneEl.innerText)) || ''
+        };
         loadLeadDetail(lead);
     } catch (err) {
         console.error(err);
@@ -1291,21 +1372,25 @@ async function toggleCurrentLeadCalled() {
 function callCustomerDirect() {
     const dropdown = document.getElementById('three-dot-dropdown');
     if (dropdown) dropdown.style.display = 'none';
+    const currentLead = currentLeadId ? allLeadsCache.find(l => l.id === currentLeadId) : null;
     const phoneEl = document.getElementById('detail-phone');
-    if (!phoneEl) return;
-    const rawPhone = phoneEl.innerText || '';
-    const cleanDigits = rawPhone.replace(/[^\d+]/g, '');
-    if (cleanDigits) {
-        // Automatically mark as called if not already marked
-        if (currentLeadId) {
-            const currentLead = allLeadsCache.find(l => l.id === currentLeadId);
-            if (currentLead && !currentLead.called) {
-                toggleCurrentLeadCalled();
-            }
+    const rawPhone = (currentLead && currentLead.phone_number)
+        || (phoneEl && (phoneEl.getAttribute('data-phone') || phoneEl.innerText))
+        || '';
+    const dialable = formatDialablePhone(rawPhone);
+    if (dialable) {
+        if (currentLeadId && typeof trackOutgoingCall === 'function') {
+            trackOutgoingCall(currentLeadId);
         }
-        window.location.href = `tel:${cleanDigits}`;
+        window.location.href = `tel:${dialable}`;
     } else {
         alert('Phone number not available to call.');
+    }
+}
+
+function handleDrawerCallClick() {
+    if (currentLeadId && typeof trackOutgoingCall === 'function') {
+        trackOutgoingCall(currentLeadId);
     }
 }
 
@@ -4863,7 +4948,7 @@ if (document.readyState === 'loading') {
 }
 
 // ============================================
-// CRM Leads Dashboard Panel Logic (Live Auto-Sync)
+// CRM Pipeline Dashboard Panel Logic (Live Auto-Sync)
 // ============================================
 function toggleCrmPanel() {
     const panel = document.getElementById('crm-panel');
@@ -4878,11 +4963,16 @@ function toggleCrmPanel() {
 }
 
 function showCrmPanel(initialFilter) {
-    if (initialFilter) {
+    if (initialFilter === 'ALL') {
+        crmSourceTab = 'ALL';
+        crmFilter = 'ALL';
+        crmPriorityFilter = 'ALL';
+        syncCrmToolbarControls();
+    } else if (initialFilter) {
         setCrmFilter(initialFilter, true);
     }
     switchMainPanel('crm');
-    renderCrmPanel();
+    renderCrmPanel(true);
     fetchLeads(true);
 }
 
@@ -4894,21 +4984,66 @@ function hideCrmPanel() {
     }
 }
 
-function setCrmFilter(filterType, skipRender = false) {
-    crmFilter = filterType || 'ALL';
-    const keys = ['ALL', 'HIGH', 'MEDIUM', 'LOW', 'NOT_CALLED', 'NOT_TAKEN', 'CALLED', 'SPAM'];
-    keys.forEach((k) => {
-        const chip = document.getElementById(`crm-chip-${k}`);
-        if (chip) chip.classList.toggle('active', k === crmFilter);
+function syncCrmToolbarControls() {
+    ['ALL', 'AD', 'WHATSAPP', 'MANUAL'].forEach((tab) => {
+        const el = document.getElementById(`crm-src-${tab}`);
+        if (el) el.classList.toggle('active', tab === crmSourceTab);
     });
-    if (!skipRender) renderCrmPanel();
+    const stageKeys = ['ALL', ...CRM_STAGES.map((s) => s.key)];
+    stageKeys.forEach((k) => {
+        const pill = document.getElementById(`crm-stage-${k}`);
+        if (pill) pill.classList.toggle('active', k === crmFilter);
+    });
+    const prioSel = document.getElementById('crm-priority-select');
+    if (prioSel && prioSel.value !== crmPriorityFilter) prioSel.value = crmPriorityFilter;
+    const sortSel = document.getElementById('crm-sort-select');
+    if (sortSel && sortSel.value !== crmSortMode) sortSel.value = crmSortMode;
+    const monthSel = document.getElementById('crm-month-select');
+    if (monthSel && monthSel.value !== crmMonthFilter) monthSel.value = crmMonthFilter;
+}
+
+function setCrmSourceTab(tab, skipRender = false) {
+    crmSourceTab = ['ALL', 'AD', 'WHATSAPP', 'MANUAL'].includes(tab) ? tab : 'ALL';
+    syncCrmToolbarControls();
+    if (!skipRender) renderCrmPanel(true);
+}
+
+function setCrmFilter(filterType, skipRender = false) {
+    const raw = String(filterType || 'ALL').toUpperCase();
+    // Map legacy navbar/shortcut filters cleanly to Pipeline Stage or Priority dropdown
+    if (raw === 'HIGH' || raw === 'MEDIUM' || raw === 'LOW') {
+        crmPriorityFilter = raw;
+        crmFilter = 'ALL';
+    } else if (raw === 'NOT_CALLED') {
+        crmFilter = 'NEW_LEAD';
+    } else if (raw === 'NOT_TAKEN') {
+        crmFilter = 'CALLED_NO_RESPONSE';
+    } else if (raw === 'CALLED') {
+        crmFilter = 'CONTACTED';
+    } else if (raw === 'ALL' || CRM_STAGE_MAP[raw]) {
+        crmFilter = raw;
+    } else {
+        crmFilter = 'ALL';
+    }
+    syncCrmToolbarControls();
+    if (!skipRender) renderCrmPanel(true);
+}
+
+function onCrmPriorityChange(val) {
+    crmPriorityFilter = ['ALL', 'HIGH', 'MEDIUM', 'LOW'].includes(val) ? val : 'ALL';
+    renderCrmPanel(true);
+}
+
+function onCrmMonthChange(val) {
+    crmMonthFilter = val || 'ALL';
+    renderCrmPanel(true);
 }
 
 function onCrmSearchInput(val) {
     crmSearchQuery = (val || '').trim();
     const clearBtn = document.getElementById('crm-search-clear');
     if (clearBtn) clearBtn.style.display = crmSearchQuery ? 'inline-flex' : 'none';
-    renderCrmPanel();
+    renderCrmPanel(true);
 }
 
 function clearCrmSearch() {
@@ -4917,257 +5052,1015 @@ function clearCrmSearch() {
     const clearBtn = document.getElementById('crm-search-clear');
     if (input) input.value = '';
     if (clearBtn) clearBtn.style.display = 'none';
-    renderCrmPanel();
+    renderCrmPanel(true);
 }
 
 function onCrmSortChange(val) {
-    crmSortMode = val || 'SCORE_DESC';
-    renderCrmPanel();
+    crmSortMode = val || 'RECENT';
+    renderCrmPanel(true);
 }
 
-function renderCrmPanel() {
+function formatCrmAddedDate(iso) {
+    if (!iso) return { date: '-', time: '' };
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return { date: '-', time: '' };
+    const date = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
+    return { date, time };
+}
+
+function getLeadMonthKey(lead) {
+    const raw = lead?.created_at || lead?.updated_at;
+    if (!raw) return '';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthLabel(monthKey) {
+    const [y, m] = String(monthKey || '').split('-');
+    if (!y || !m) return monthKey;
+    const d = new Date(Number(y), Number(m) - 1, 1);
+    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function renderCrmPanel(forceRender = false) {
     const tbody = document.getElementById('crm-table-body');
     const mobileList = document.getElementById('crm-mobile-list');
     if (!tbody || !mobileList) return;
 
     const leads = Array.isArray(allLeadsCache) ? allLeadsCache : [];
+    syncCrmToolbarControls();
+    renderTodaysFollowups(leads);
 
-    // 1. Live summary stats across all leads
-    let highCount = 0;
-    let mediumCount = 0;
-    let lowCount = 0;
-    let notCalledCount = 0;
-
+    // 1. Source Tab counts across all leads
+    const srcCounts = { ALL: leads.length, AD: 0, WHATSAPP: 0, MANUAL: 0 };
+    const monthSet = new Set();
     leads.forEach((lead) => {
-        const score = getLeadScore(lead);
-        const spam = isLeadSpam(lead);
-        if (!spam) {
-            if (score >= 75) highCount++;
-            else if (score >= 45) mediumCount++;
-            else lowCount++;
-        }
-        const cs = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
-        if (cs === 'NOT_CALLED' && !spam) notCalledCount++;
+        const cat = getLeadSourceCategory(lead);
+        srcCounts[cat] = (srcCounts[cat] || 0) + 1;
+        const mk = getLeadMonthKey(lead);
+        if (mk) monthSet.add(mk);
     });
 
-    const setStat = (id, val) => {
+    const setElText = (id, val) => {
         const el = document.getElementById(id);
         if (el) el.innerText = val;
     };
-    setStat('crm-stat-total', leads.length);
-    setStat('crm-stat-high', highCount);
-    setStat('crm-stat-medium', mediumCount);
-    setStat('crm-stat-low', lowCount);
-    setStat('crm-stat-notcalled', notCalledCount);
+    setElText('crm-src-count-ALL', srcCounts.ALL);
+    setElText('crm-src-count-AD', srcCounts.AD);
+    setElText('crm-src-count-WHATSAPP', srcCounts.WHATSAPP);
+    setElText('crm-src-count-MANUAL', srcCounts.MANUAL);
 
-    // 2. Filter leads
-    let filtered = [...leads];
-    if (crmFilter === 'HIGH') {
-        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) >= 75);
-    } else if (crmFilter === 'MEDIUM') {
-        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) >= 45 && getLeadScore(l) < 75);
-    } else if (crmFilter === 'LOW') {
-        filtered = filtered.filter((l) => !isLeadSpam(l) && getLeadScore(l) < 45);
-    } else if (crmFilter === 'NOT_CALLED') {
-        filtered = filtered.filter((l) => (l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED')) === 'NOT_CALLED');
-    } else if (crmFilter === 'NOT_TAKEN') {
-        filtered = filtered.filter((l) => l.call_status === 'NOT_TAKEN');
-    } else if (crmFilter === 'CALLED') {
-        filtered = filtered.filter((l) => (l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED')) === 'CALLED');
-    } else if (crmFilter === 'SPAM') {
-        filtered = filtered.filter((l) => isLeadSpam(l));
+    // Populate Month selector cleanly without disturbing open dropdown
+    const sortedMonths = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+    const monthsKey = sortedMonths.join(',');
+    const monthSel = document.getElementById('crm-month-select');
+    if (monthSel && monthsKey !== lastCrmMonthsKey) {
+        lastCrmMonthsKey = monthsKey;
+        const prevVal = crmMonthFilter;
+        monthSel.innerHTML = `<option value="ALL">All Months</option>` +
+            sortedMonths.map((mk) => `<option value="${mk}">${escapeHtmlSafe(formatMonthLabel(mk))}</option>`).join('');
+        monthSel.value = sortedMonths.includes(prevVal) ? prevVal : 'ALL';
+        crmMonthFilter = monthSel.value;
+    }
+
+    // 2. Scope by Source Tab first so stage pill counts reflect active source tab
+    const sourceScoped = crmSourceTab === 'ALL'
+        ? leads
+        : leads.filter((l) => getLeadSourceCategory(l) === crmSourceTab);
+
+    // 3. Stage Pill counts within active source tab
+    const stageCounts = { ALL: sourceScoped.length };
+    CRM_STAGES.forEach((s) => { stageCounts[s.key] = 0; });
+    sourceScoped.forEach((lead) => {
+        const st = getLeadCrmStage(lead);
+        stageCounts[st] = (stageCounts[st] || 0) + 1;
+    });
+
+    setElText('crm-stage-cnt-ALL', stageCounts.ALL);
+    CRM_STAGES.forEach((s) => {
+        setElText(`crm-stage-cnt-${s.key}`, stageCounts[s.key] || 0);
+    });
+
+    // Skip rebuilding table rows during silent 3-second poll if user currently has an inline stage dropdown focused
+    const activeEl = document.activeElement;
+    if (!forceRender && activeEl && activeEl.classList && activeEl.classList.contains('crm-stage-select')) {
+        return;
+    }
+
+    // 4. Filter by Stage, Priority, Month, and Search
+    let filtered = [...sourceScoped];
+    if (crmFilter !== 'ALL') {
+        filtered = filtered.filter((l) => getLeadCrmStage(l) === crmFilter);
+    }
+
+    if (crmPriorityFilter !== 'ALL') {
+        filtered = filtered.filter((l) => {
+            if (isLeadSpam(l)) return false;
+            const s = getLeadScore(l);
+            if (crmPriorityFilter === 'HIGH') return s >= 75;
+            if (crmPriorityFilter === 'MEDIUM') return s >= 45 && s < 75;
+            if (crmPriorityFilter === 'LOW') return s < 45;
+            return true;
+        });
+    }
+
+    if (crmMonthFilter && crmMonthFilter !== 'ALL') {
+        filtered = filtered.filter((l) => getLeadMonthKey(l) === crmMonthFilter);
     }
 
     if (crmSearchQuery) {
         const q = crmSearchQuery.toLowerCase();
         filtered = filtered.filter((l) => {
-            const hay = `${l.customer_name || ''} ${l.phone_number || ''} ${l.email || ''} ${l.location || ''} ${l.business_type || ''} ${l.service_required || ''} ${l.budget || ''} ${l.timeline || ''} ${l.source || ''} ${l.last_message || ''} ${l.crm_notes || ''}`.toLowerCase();
+            const stLabel = CRM_STAGE_MAP[getLeadCrmStage(l)]?.label || '';
+            const hay = `${l.customer_name || ''} ${l.phone_number || ''} ${formatDisplayPhone(l.phone_number)} ${l.email || ''} ${l.location || ''} ${l.business_type || ''} ${l.service_required || ''} ${l.budget || ''} ${l.timeline || ''} ${l.source || ''} ${l.last_message || ''} ${l.crm_notes || ''} ${stLabel}`.toLowerCase();
             return hay.includes(q);
         });
     }
 
-    // 3. Sort leads
+    // 5. Sort
     filtered.sort((a, b) => {
-        if (crmSortMode === 'RECENT') {
-            return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
-        }
         if (crmSortMode === 'NEWEST') {
             return new Date(b.created_at || b.updated_at || 0) - new Date(a.created_at || a.updated_at || 0);
         }
-        // Default: SCORE_DESC (tie-break by latest activity)
-        const diff = getLeadScore(b) - getLeadScore(a);
-        if (diff !== 0) return diff;
+        if (crmSortMode === 'SCORE_DESC') {
+            const diff = getLeadScore(b) - getLeadScore(a);
+            if (diff !== 0) return diff;
+            return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+        }
+        if (crmSortMode === 'NAME_ASC') {
+            const an = String(a.customer_name || 'zzz').toLowerCase();
+            const bn = String(b.customer_name || 'zzz').toLowerCase();
+            return an.localeCompare(bn);
+        }
+        // Default: RECENT (latest activity first)
         return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
     });
 
-    const showingEl = document.getElementById('crm-showing-count');
-    if (showingEl) {
-        showingEl.innerText = `${filtered.length} ${filtered.length === 1 ? 'Lead' : 'Leads'}`;
-    }
+    setElText('crm-showing-count', `${filtered.length} ${filtered.length === 1 ? 'Lead' : 'Leads'}`);
 
-    // Preserve scroll position across silent 3-second refreshes
+    // Preserve scroll position across silent refreshes
     const crmPanel = document.getElementById('crm-panel');
     const prevPanelScroll = crmPanel ? crmPanel.scrollTop : 0;
 
     if (filtered.length === 0) {
         const emptyMsg = leads.length === 0
-            ? 'No leads yet. New WhatsApp messages automatically save Name, Number & Score here!'
-            : 'No leads match your current filter or search.';
-        tbody.innerHTML = `<tr><td colspan="6" style="padding: 2.5rem; text-align: center; color: var(--text-secondary);">${emptyMsg}</td></tr>`;
+            ? 'No leads yet. Incoming WhatsApp messages and ad leads automatically appear here.'
+            : 'No leads match your selected stage, priority, or search filter.';
+        tbody.innerHTML = `<tr><td colspan="6" style="padding: 2.75rem; text-align: center; color: var(--text-secondary);">${emptyMsg}</td></tr>`;
         mobileList.innerHTML = `<div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-secondary); font-size: 0.9rem;">${emptyMsg}</div>`;
         return;
     }
 
+    const sourceLabels = {
+        META_CTWA_AD: 'Meta Ad',
+        META_LEAD_AD: 'Meta Ad',
+        META_AD: 'Meta Ad',
+        MANUAL: 'Manual',
+        PHONE_CALL: 'Phone Call',
+        WALK_IN: 'Walk-In',
+        REFERRAL: 'Referral',
+        WEBSITE: 'Website',
+        WHATSAPP: 'WhatsApp',
+        ORGANIC_WHATSAPP: 'WhatsApp'
+    };
+
+    const userIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" style="width:14px;height:14px;color:var(--text-secondary);flex-shrink:0;"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>`;
+    const phoneIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" style="width:13px;height:13px;color:var(--text-secondary);flex-shrink:0;"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/></svg>`;
+    const pinIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" style="width:12px;height:12px;flex-shrink:0;"><path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z"/></svg>`;
+    const tagIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" style="width:12px;height:12px;flex-shrink:0;"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z"/></svg>`;
+    const chatBtnSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:13px;height:13px;"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z"/></svg>`;
+    const callBtnSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:13px;height:13px;"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/></svg>`;
+    const editBtnSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:13px;height:13px;"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"/></svg>`;
+
     const rowsHtml = [];
     const cardsHtml = [];
 
-    filtered.forEach((lead) => {
+    filtered.forEach((lead, idx) => {
+        const rowNum = idx + 1;
         const score = getLeadScore(lead);
         const meta = getScoreMeta(score);
         const spam = isLeadSpam(lead);
-        const avatar = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
-        const safeName = escapeHtmlSafe(lead.customer_name || 'Unknown User');
-        const displayPhone = formatDisplayPhone(lead.phone_number);
-        const cleanTel = String(lead.phone_number || '').replace(/[^\d+]/g, '');
+        const stageKey = getLeadCrmStage(lead);
+        const stageMeta = CRM_STAGE_MAP[stageKey] || CRM_STAGES[0];
+
         const safeId = escapeHtmlSafe(lead.id);
-        const timeStr = formatWhatsAppListDate(lead.updated_at || lead.created_at || Date.now());
-        const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
-        const callSelectClass = callStatus === 'CALLED'
-            ? 'is-called'
-            : (callStatus === 'NOT_TAKEN' ? 'is-nottaken' : 'is-notcalled');
+        const safeName = escapeHtmlSafe(lead.customer_name || 'Unknown');
+        const displayPhone = formatDisplayPhone(lead.phone_number);
+        const dialTel = formatDialablePhone(lead.phone_number);
+        const added = formatCrmAddedDate(lead.created_at || lead.updated_at);
 
-        const detailTags = [];
-        if (lead.business_type) detailTags.push(`🏢 ${escapeHtmlSafe(lead.business_type)}`);
-        if (lead.service_required) detailTags.push(`🛠️ ${escapeHtmlSafe(lead.service_required)}`);
-        if (lead.budget) detailTags.push(`💰 ${escapeHtmlSafe(lead.budget)}`);
-        if (lead.timeline) detailTags.push(`⏱️ ${escapeHtmlSafe(lead.timeline)}`);
-        if (lead.location) detailTags.push(`📍 ${escapeHtmlSafe(lead.location)}`);
-        const tagsHtml = detailTags.length > 0
-            ? `<div style="font-size: 0.75rem; font-weight: 600; color: var(--text-primary); margin-bottom: 3px;">${detailTags.join(' &nbsp;•&nbsp; ')}</div>`
-            : '';
-        const contactMetaHtml = lead.email
-            ? `<div style="font-size: 0.73rem; color: var(--text-secondary);">✉️ ${escapeHtmlSafe(lead.email)}</div>`
-            : '';
-        const lastMsgHtml = lead.last_message
-            ? `<div style="font-size: 0.78rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px;" title="${escapeHtmlSafe(lead.last_message)}">${escapeHtmlSafe(lead.last_message)}</div>`
-            : `<div style="font-size: 0.76rem; color: var(--text-secondary); opacity: 0.7;">No messages yet</div>`;
-        const notesHtml = lead.crm_notes
-            ? `<div style="font-size: 0.73rem; color: #0284c7; margin-top: 2px;">📝 ${escapeHtmlSafe(lead.crm_notes)}</div>`
+        const prioRibbonHtml = spam
+            ? `<span class="crm-priority-ribbon prio-spam">SPAM</span>`
+            : `<span class="crm-priority-ribbon ${meta.tier === 'HIGH' ? 'prio-high' : (meta.tier === 'MEDIUM' ? 'prio-medium' : 'prio-low')}" title="Lead Score: ${score}/100">${meta.tier}</span>`;
+        const scoreSubHtml = spam
+            ? ''
+            : `<div class="crm-desktop-score-pill ${meta.tier === 'HIGH' ? 'score-high' : (meta.tier === 'MEDIUM' ? 'score-medium' : 'score-low')}" title="Lead Score: ${score} out of 100">${meta.isHigh ? '⭐ ' : ''}${score}<span style="opacity:0.7;font-weight:600;">/100</span></div>`;
+
+        const srcText = sourceLabels[String(lead.source || '').toUpperCase()] || 'WhatsApp';
+        const srcBadgeColor = getLeadSourceCategory(lead) === 'AD'
+            ? 'background: rgba(37,99,235,0.1); color: #2563eb;'
+            : (getLeadSourceCategory(lead) === 'MANUAL'
+                ? 'background: rgba(100,116,139,0.14); color: var(--text-secondary);'
+                : 'background: rgba(16,185,129,0.12); color: #059669;');
+        const sourcePillHtml = `<span style="font-size: 0.65rem; ${srcBadgeColor} padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtmlSafe(srcText)}</span>`;
+        const unreadBadgeHtml = Number(lead.unread_count || 0) > 0
+            ? `<span style="background: #25d366; color: #fff; font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">${lead.unread_count} new</span>`
             : '';
 
-        const sourceLabels = {
-            META_CTWA_AD: 'Meta Ad',
-            META_LEAD_AD: 'Meta Lead Ad',
-            META_AD: 'Meta Ad',
-            MANUAL: 'Manual',
-            PHONE_CALL: 'Phone Call',
-            WALK_IN: 'Walk-In',
-            REFERRAL: 'Referral',
-            WEBSITE: 'Website',
-            WHATSAPP: 'WhatsApp',
-            ORGANIC_WHATSAPP: 'WhatsApp'
-        };
-        const srcText = sourceLabels[String(lead.source || '').toUpperCase()] || '';
-        const sourcePill = srcText
-            ? `<span style="font-size: 0.65rem; background: rgba(37, 99, 235, 0.12); color: #2563eb; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtmlSafe(srcText)}</span>`
-            : '';
-        const unreadDot = Number(lead.unread_count || 0) > 0
-            ? `<span style="background: #25d366; color: #fff; font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">${lead.unread_count} new</span>`
-            : '';
-
-        const rowClass = !spam && meta.isHigh ? 'crm-row-high' : '';
-        const scoreBlockHtml = spam
-            ? `<span class="status-badge SPAM">🚫 SPAM</span>`
-            : `<div class="crm-score-wrap">
-                    <div class="crm-score-top">
-                        <span class="crm-score-num ${meta.badgeClass}">${meta.score}<span style="font-size: 0.72rem; font-weight: 600; opacity: 0.7;">/100</span></span>
-                        <span class="status-badge ${meta.badgeClass}">${meta.isHigh ? '⭐ High' : meta.label}</span>
-                    </div>
-                    <div class="crm-score-track">
-                        <div class="crm-score-fill ${meta.badgeClass}" style="width: ${meta.score}%;"></div>
-                    </div>
-               </div>`;
-
-        const callSelectHtml = `
-            <select class="crm-call-select ${callSelectClass}" onchange="updateCrmCallStatus('${safeId}', this.value)">
-                <option value="NOT_CALLED" ${callStatus === 'NOT_CALLED' ? 'selected' : ''}>Not Called</option>
-                <option value="CALLED" ${callStatus === 'CALLED' ? 'selected' : ''}>✓ Called</option>
-                <option value="NOT_TAKEN" ${callStatus === 'NOT_TAKEN' ? 'selected' : ''}>📵 Not Taken</option>
+        const stageOptionsHtml = CRM_STAGES.map((st) =>
+            `<option value="${st.key}" ${st.key === stageKey ? 'selected' : ''}>${escapeHtmlSafe(st.label)}</option>`
+        ).join('');
+        const stageSelectHtml = `
+            <select class="crm-stage-select ${stageMeta.cssClass}" onchange="updateCrmStage('${safeId}', this.value, this)" aria-label="Pipeline Stage">
+                ${stageOptionsHtml}
             </select>
         `;
 
+        const bizLineHtml = lead.business_type
+            ? `<div class="crm-meta-biz">${escapeHtmlSafe(lead.business_type)}</div>`
+            : `<div class="crm-meta-biz" style="opacity: 0.55; font-weight: 500;">No Business Info</div>`;
+        const locLineHtml = `<div class="crm-meta-line" style="display:flex;align-items:center;gap:4px;">${pinIconSvg}<span>${escapeHtmlSafe(lead.location || 'No Location')}</span></div>`;
+        const typeParts = [];
+        if (lead.service_required) typeParts.push(lead.service_required);
+        if (lead.budget) typeParts.push(lead.budget);
+        if (lead.timeline) typeParts.push(lead.timeline);
+        const typeLineHtml = `<div class="crm-meta-line" style="display:flex;align-items:center;gap:4px;">${tagIconSvg}<span>${escapeHtmlSafe(typeParts.length ? typeParts.join(' · ') : 'General Enquiry')}</span></div>`;
+
+        const msgQuoteHtml = lead.last_message
+            ? `<div class="crm-msg-quote" title="${escapeHtmlSafe(lead.last_message)}">&ldquo;${escapeHtmlSafe(lead.last_message)}&rdquo;</div>`
+            : `<div class="crm-msg-quote" style="color: var(--text-secondary); opacity: 0.7;">No messages yet</div>`;
+        const notesLineHtml = lead.crm_notes
+            ? `<div class="crm-meta-line" style="color: #0284c7; margin-top: 4px; font-weight: 500;">Note: ${escapeHtmlSafe(lead.crm_notes)}</div>`
+            : (lead.service_required ? `<div class="crm-meta-line" style="margin-top: 4px;">Type: ${escapeHtmlSafe(lead.service_required)}</div>` : '');
+
+        const actionsHtml = `
+            <div class="crm-row-actions">
+                <button type="button" class="crm-mini-btn chat-btn" onclick="event.stopPropagation(); openChatFromCrm('${safeId}')" title="Open WhatsApp Chat">${chatBtnSvg}<span>Chat</span></button>
+                ${dialTel ? `<a href="tel:${escapeHtmlSafe(dialTel)}" onclick="trackOutgoingCall('${safeId}', event)" class="crm-mini-btn call-btn" title="Call ${escapeHtmlSafe(dialTel)}">${callBtnSvg}</a>` : ''}
+                <button type="button" class="crm-mini-btn" onclick="event.stopPropagation(); openCrmEditModal('${safeId}')" title="Edit Lead">${editBtnSvg}</button>
+            </div>
+        `;
+
+        const fuInfo = getFollowupInfo(lead);
+        const inlineFuBadgeHtml = fuInfo
+            ? `<div class="crm-inline-fu-pill ${fuInfo.isOverdue ? 'is-overdue' : ''}">⏰ ${escapeHtmlSafe(fuInfo.shortLabel)}</div>`
+            : '';
+
         rowsHtml.push(`
-            <tr class="${rowClass}">
+            <tr onclick="if(!event.target.closest('select,button,a')) openCrmDetailModal('${safeId}')">
                 <td>
-                    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-                        <div class="wa-avatar" style="width: 36px; height: 36px; font-size: 0.82rem; background: ${avatar.color}; flex-shrink: 0;">${avatar.initials}</div>
-                        <div style="min-width: 0;">
-                            <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                <span style="cursor: pointer;" onclick="openChatFromCrm('${safeId}')">${safeName}</span>
-                                ${unreadDot}
-                                ${sourcePill}
-                            </div>
-                            <div style="font-size: 0.78rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
-                            ${contactMetaHtml}
-                        </div>
+                    <div style="font-weight: 700; font-size: 0.84rem; color: var(--text-secondary);">${rowNum}</div>
+                    ${prioRibbonHtml}
+                    ${scoreSubHtml}
+                </td>
+                <td style="white-space: nowrap;">
+                    <div style="font-size: 0.82rem; font-weight: 600; color: var(--text-primary);">${escapeHtmlSafe(added.date)}</div>
+                    ${added.time ? `<div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 2px;">${escapeHtmlSafe(added.time)}</div>` : ''}
+                </td>
+                <td>
+                    <div class="crm-lead-name-link" onclick="event.stopPropagation(); openCrmDetailModal('${safeId}')">
+                        ${userIconSvg}
+                        <span>${safeName}</span>
+                        ${unreadBadgeHtml}
+                    </div>
+                    <div class="crm-lead-sub-row">
+                        ${phoneIconSvg}
+                        <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtmlSafe(displayPhone)}</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 5px;">
+                        ${sourcePillHtml}
+                        ${lead.email ? `<span style="font-size: 0.72rem; color: var(--text-secondary);">${escapeHtmlSafe(lead.email)}</span>` : ''}
                     </div>
                 </td>
-                <td>${scoreBlockHtml}</td>
                 <td>
-                    ${tagsHtml}
-                    ${lastMsgHtml}
-                    ${notesHtml}
+                    ${stageSelectHtml}
+                    ${inlineFuBadgeHtml}
+                    ${bizLineHtml}
+                    ${locLineHtml}
+                    ${typeLineHtml}
                 </td>
-                <td>${callSelectHtml}</td>
-                <td style="font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap;">${escapeHtmlSafe(timeStr)}</td>
+                <td>
+                    ${msgQuoteHtml}
+                    ${notesLineHtml}
+                </td>
                 <td style="text-align: right; white-space: nowrap;">
-                    <div class="crm-row-actions">
-                        <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')" title="Open WhatsApp Chat">💬 Chat</button>
-                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn" title="Call Customer">📞</a>` : ''}
-                        <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')" title="Edit Name / Score">✏️</button>
-                    </div>
+                    ${actionsHtml}
                 </td>
             </tr>
         `);
 
+        const mobileScoreClass = spam ? 'prio-spam' : (meta.tier === 'HIGH' ? 'prio-high' : (meta.tier === 'MEDIUM' ? 'prio-medium' : 'prio-low'));
+        const mobileScoreText = spam ? 'SPAM' : `${score}`;
+        const mobileMetaLine = fuInfo
+            ? `<span style="color: ${fuInfo.isOverdue ? '#dc2626' : '#d97706'}; font-weight: 700;">⏰ ${escapeHtmlSafe(fuInfo.compactLabel)}</span>`
+            : `${escapeHtmlSafe(added.date.replace(/, \d{4}$/, ''))} · ${escapeHtmlSafe(srcText)}`;
+
         cardsHtml.push(`
-            <div class="crm-mobile-card ${rowClass}">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
-                    <div style="display: flex; align-items: center; gap: 9px; min-width: 0;">
-                        <div class="wa-avatar" style="width: 38px; height: 38px; font-size: 0.85rem; background: ${avatar.color}; flex-shrink: 0;">${avatar.initials}</div>
-                        <div style="min-width: 0;">
-                            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
-                                <span>${safeName}</span> ${unreadDot} ${sourcePill}
-                            </div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
-                        </div>
-                    </div>
-                    <span style="font-size: 0.72rem; color: var(--text-secondary); white-space: nowrap;">${escapeHtmlSafe(timeStr)}</span>
+            <div class="crm-mobile-row" onclick="openCrmDetailModal('${safeId}')">
+                <div class="crm-mobile-row-idx">
+                    <span class="crm-mobile-idx-num">${rowNum}</span>
+                    <span class="crm-mobile-score-pill ${mobileScoreClass}" title="${spam ? 'Spam' : 'Lead Score: ' + score + '/100 (' + meta.label + ')'}">${mobileScoreText}</span>
                 </div>
-                ${scoreBlockHtml}
-                <div>${tagsHtml}${lastMsgHtml}${notesHtml}</div>
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border-color);">
-                    ${callSelectHtml}
-                    <div class="crm-row-actions">
-                        <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')">💬 Chat</button>
-                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn">📞</a>` : ''}
-                        <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')">✏️</button>
+                <div class="crm-mobile-row-main">
+                    <div class="crm-mobile-row-name">
+                        <span>${safeName}</span>
+                        ${unreadBadgeHtml}
                     </div>
+                    <div class="crm-mobile-row-sub">${escapeHtmlSafe(displayPhone)}</div>
                 </div>
+                <div class="crm-mobile-row-right">
+                    <span class="crm-mobile-stage-badge ${stageMeta.cssClass}">${escapeHtmlSafe(stageMeta.label)}</span>
+                    <span class="crm-mobile-row-meta">${mobileMetaLine}</span>
+                </div>
+                <div class="crm-mobile-row-chev">›</div>
             </div>
         `);
     });
 
     tbody.innerHTML = rowsHtml.join('');
-    mobileList.innerHTML = cardsHtml.join('');
+    mobileList.innerHTML = `
+        <div class="crm-mobile-table-head">
+            <span style="text-align: center;">Score</span>
+            <span>Lead</span>
+            <span style="text-align: right;">Stage</span>
+            <span></span>
+        </div>
+        ${cardsHtml.join('')}
+    `;
 
     if (crmPanel) crmPanel.scrollTop = prevPanelScroll;
+}
+
+// ============================================
+// Today's Follow-Ups Box Logic
+// ============================================
+let crmShowUpcomingFollowups = false;
+
+function formatLocalDateInput(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatLocalTimeInput(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+function combineDateTimeToIso(dateStr, timeStr) {
+    const d = String(dateStr || '').trim();
+    if (!d) return null;
+    const t = String(timeStr || '').trim() || '10:00';
+    const combined = new Date(`${d}T${t}:00`);
+    if (Number.isNaN(combined.getTime())) return null;
+    return combined.toISOString();
+}
+
+function getFollowupInfo(lead) {
+    if (!lead || !lead.followup_at || lead.followup_done === true) return null;
+    const stage = getLeadCrmStage(lead);
+    if (['CONVERTED', 'NOT_INTERESTED', 'SPAM'].includes(stage)) return null;
+    const dt = new Date(lead.followup_at);
+    if (Number.isNaN(dt.getTime())) return null;
+
+    const now = new Date();
+    const todayKey = formatLocalDateInput(now);
+    const dtKey = formatLocalDateInput(dt);
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const tomorrowKey = formatLocalDateInput(tomorrow);
+
+    const timeStr = dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+    const shortDate = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const isToday = dtKey === todayKey;
+    const isTomorrow = dtKey === tomorrowKey;
+    const isPastDay = dtKey < todayKey;
+    const isOverdue = dt.getTime() < now.getTime();
+
+    let pillText = '';
+    let shortLabel = '';
+    let compactLabel = '';
+    if (isPastDay) {
+        pillText = `Overdue · ${shortDate}, ${timeStr}`;
+        shortLabel = `Overdue ${shortDate} ${timeStr}`;
+        compactLabel = `Overdue`;
+    } else if (isToday) {
+        pillText = isOverdue ? `Overdue · ${timeStr}` : `Call at ${timeStr}`;
+        shortLabel = `Today ${timeStr}`;
+        compactLabel = timeStr;
+    } else if (isTomorrow) {
+        pillText = `Tomorrow · ${timeStr}`;
+        shortLabel = `Tomorrow ${timeStr}`;
+        compactLabel = `Tmrw ${timeStr}`;
+    } else {
+        pillText = `${shortDate} · ${timeStr}`;
+        shortLabel = `${shortDate}, ${timeStr}`;
+        compactLabel = shortDate;
+    }
+
+    return {
+        dateObj: dt,
+        isToday,
+        isPastDay,
+        isDueTodayOrOverdue: isToday || isPastDay,
+        isOverdue,
+        pillText,
+        shortLabel,
+        compactLabel,
+        fullLabel: `${dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} at ${timeStr}`
+    };
+}
+
+function toggleUpcomingFollowups() {
+    crmShowUpcomingFollowups = !crmShowUpcomingFollowups;
+    renderTodaysFollowups(Array.isArray(allLeadsCache) ? allLeadsCache : []);
+}
+
+function renderTodaysFollowups(leads) {
+    const box = document.getElementById('crm-followups-box');
+    const cardsEl = document.getElementById('crm-followups-cards');
+    const countEl = document.getElementById('crm-followups-count');
+    const subEl = document.getElementById('crm-followups-subtitle');
+    const toggleBtn = document.getElementById('crm-followups-toggle-btn');
+    if (!box || !cardsEl) return;
+
+    const dueItems = [];
+    const upcomingItems = [];
+
+    (leads || []).forEach((lead) => {
+        const info = getFollowupInfo(lead);
+        if (!info) return;
+        if (info.isDueTodayOrOverdue) dueItems.push({ lead, info });
+        else upcomingItems.push({ lead, info });
+    });
+
+    dueItems.sort((a, b) => a.info.dateObj - b.info.dateObj);
+    upcomingItems.sort((a, b) => a.info.dateObj - b.info.dateObj);
+
+    if (dueItems.length === 0 && upcomingItems.length === 0) {
+        box.style.display = 'none';
+        return;
+    }
+
+    box.style.display = 'flex';
+    const showingList = dueItems.length > 0
+        ? (crmShowUpcomingFollowups ? [...dueItems, ...upcomingItems] : dueItems)
+        : upcomingItems;
+
+    if (countEl) countEl.innerText = dueItems.length > 0 ? dueItems.length : upcomingItems.length;
+    if (subEl) {
+        if (dueItems.length > 0) {
+            subEl.innerText = upcomingItems.length > 0
+                ? `Across all segments · ${upcomingItems.length} more upcoming`
+                : 'Across all segments';
+        } else {
+            subEl.innerText = `No calls due today · Showing ${upcomingItems.length} upcoming follow-up${upcomingItems.length === 1 ? '' : 's'}`;
+        }
+    }
+    if (toggleBtn) {
+        if (dueItems.length > 0 && upcomingItems.length > 0) {
+            toggleBtn.style.display = 'inline-flex';
+            toggleBtn.innerText = crmShowUpcomingFollowups ? 'Today Only' : `Show Upcoming (+${upcomingItems.length})`;
+        } else {
+            toggleBtn.style.display = 'none';
+        }
+    }
+
+    const brandLabel = escapeHtmlSafe(typeof appBrandName === 'string' && appBrandName ? appBrandName : 'Street Talks');
+    cardsEl.innerHTML = showingList.map(({ lead, info }) => {
+        const safeId = escapeHtmlSafe(lead.id);
+        const safeName = escapeHtmlSafe(lead.customer_name || 'Unknown');
+        const displayPhone = formatDisplayPhone(lead.phone_number);
+        const dialTel = formatDialablePhone(lead.phone_number);
+        const cat = getLeadSourceCategory(lead);
+        const srcBadge = cat === 'AD' ? 'Ad Lead' : (cat === 'MANUAL' ? 'Manual' : 'WhatsApp');
+        const notePreview = lead.crm_notes || lead.service_required || lead.business_type || 'N/A';
+
+        return `
+            <div class="crm-followup-card" onclick="openCrmDetailModal('${safeId}')">
+                <div class="crm-followup-card-top">
+                    <span class="crm-followup-src-tag">${srcBadge}</span>
+                    <span class="crm-followup-brand">${brandLabel}</span>
+                </div>
+                <div class="crm-followup-name">${safeName}</div>
+                <div class="crm-followup-phone">${escapeHtmlSafe(displayPhone)}</div>
+                <div class="crm-followup-time-pill ${info.isOverdue ? 'is-overdue' : ''}">⏰ ${escapeHtmlSafe(info.pillText)}</div>
+                <div class="crm-followup-note" title="${escapeHtmlSafe(notePreview)}">Note: ${escapeHtmlSafe(notePreview)}</div>
+                <div class="crm-followup-card-actions">
+                    ${dialTel ? `<a href="tel:${escapeHtmlSafe(dialTel)}" onclick="trackOutgoingCall('${safeId}', event)" class="crm-mini-btn call-btn" style="padding: 4px 10px; font-size: 0.74rem; flex: 1;">📞 Call</a>` : ''}
+                    <button type="button" class="crm-mini-btn" style="padding: 4px 10px; font-size: 0.74rem;" onclick="markLeadFollowupDone('${safeId}', event)">✓ Done</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function markLeadFollowupDone(leadId, event) {
+    if (event) event.stopPropagation();
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    if (!lead) return;
+    lead.followup_done = true;
+    renderCrmPanel(true);
+    if (activeDetailLeadId === leadId) openCrmDetailModal(leadId);
+    try {
+        const res = await fetch(`/api/admin/leads/${leadId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ followup_done: true })
+        });
+        const data = await res.json();
+        if (res.ok && data.success && data.lead) {
+            Object.assign(lead, data.lead);
+            renderCrmPanel(true);
+            if (activeDetailLeadId === leadId) openCrmDetailModal(leadId);
+        }
+    } catch (err) {
+        console.error('Mark follow-up done error:', err);
+    }
+}
+
+// ============================================
+// CRM Lead Detail Sheet Modal (Tap any row)
+// ============================================
+let activeDetailLeadId = null;
+
+function openCrmDetailModal(leadId) {
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    if (!lead) return;
+    activeDetailLeadId = lead.id;
+
+    const modal = document.getElementById('crm-detail-modal');
+    if (!modal) return;
+
+    const score = getLeadScore(lead);
+    const meta = getScoreMeta(score);
+    const spam = isLeadSpam(lead);
+    const stageKey = getLeadCrmStage(lead);
+    const stageMeta = CRM_STAGE_MAP[stageKey] || CRM_STAGES[0];
+    const displayPhone = formatDisplayPhone(lead.phone_number);
+    const dialTel = formatDialablePhone(lead.phone_number);
+    const added = formatCrmAddedDate(lead.created_at || lead.updated_at);
+
+    document.getElementById('crm-dt-name').innerText = lead.customer_name || 'Unknown';
+    const prioEl = document.getElementById('crm-dt-prio');
+    if (prioEl) {
+        prioEl.className = `crm-priority-ribbon ${spam ? 'prio-spam' : (meta.tier === 'HIGH' ? 'prio-high' : (meta.tier === 'MEDIUM' ? 'prio-medium' : 'prio-low'))}`;
+        prioEl.innerText = spam ? 'SPAM' : meta.tier;
+        prioEl.style.marginTop = '0';
+    }
+    const scoreEl = document.getElementById('crm-dt-score');
+    if (scoreEl) scoreEl.innerText = spam ? '' : `${score}/100`;
+    document.getElementById('crm-dt-phone').innerText = displayPhone;
+
+    const cat = getLeadSourceCategory(lead);
+    const srcText = cat === 'AD' ? 'Meta Ad' : (cat === 'MANUAL' ? (lead.source || 'Manual') : 'WhatsApp');
+    const srcEl = document.getElementById('crm-dt-source');
+    if (srcEl) {
+        srcEl.innerHTML = `<span style="font-size: 0.68rem; background: rgba(37,99,235,0.12); color: #2563eb; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtmlSafe(srcText)}</span>`;
+    }
+    const addedEl = document.getElementById('crm-dt-added');
+    if (addedEl) addedEl.innerText = added.date !== '-' ? `Added ${added.date}` : '';
+
+    // Inline stage dropdown
+    const stageSel = document.getElementById('crm-dt-stage-select');
+    if (stageSel) {
+        stageSel.innerHTML = CRM_STAGES.map((st) =>
+            `<option value="${st.key}" ${st.key === stageKey ? 'selected' : ''}>${escapeHtmlSafe(st.label)}</option>`
+        ).join('');
+        stageSel.className = `crm-stage-select ${stageMeta.cssClass}`;
+    }
+
+    // Active Follow-Up Banner
+    const fuBanner = document.getElementById('crm-dt-followup-banner');
+    const fuText = document.getElementById('crm-dt-followup-text');
+    const fuInfo = getFollowupInfo(lead);
+    if (fuBanner && fuText) {
+        if (fuInfo) {
+            fuBanner.style.display = 'flex';
+            fuBanner.classList.toggle('is-overdue', fuInfo.isOverdue);
+            fuText.innerText = `${fuInfo.isOverdue ? '⚠️ Overdue · ' : '⏰ '}${fuInfo.fullLabel}`;
+        } else {
+            fuBanner.style.display = 'none';
+        }
+    }
+
+    document.getElementById('crm-dt-business').innerText = lead.business_type || 'Not added';
+    document.getElementById('crm-dt-location').innerText = lead.location || 'Not added';
+    document.getElementById('crm-dt-service').innerText = lead.service_required || 'General Enquiry';
+    const budgetTimeline = [lead.budget, lead.timeline].filter(Boolean).join(' · ');
+    document.getElementById('crm-dt-budget').innerText = budgetTimeline || 'Not added';
+    document.getElementById('crm-dt-message').innerText = lead.last_message ? `"${lead.last_message}"` : 'No messages yet.';
+    document.getElementById('crm-dt-notes').innerText = lead.crm_notes || 'No call notes yet. Tap "Follow-Up / Call Note" to log what the customer said.';
+
+    const chatBtn = document.getElementById('crm-dt-chat-btn');
+    if (chatBtn) {
+        chatBtn.onclick = () => {
+            closeCrmDetailModal();
+            openChatFromCrm(lead.id);
+        };
+    }
+    const callBtn = document.getElementById('crm-dt-call-btn');
+    if (callBtn) {
+        callBtn.href = dialTel ? `tel:${dialTel}` : '#';
+        callBtn.style.display = dialTel ? 'inline-flex' : 'none';
+        callBtn.onclick = (e) => {
+            trackOutgoingCall(lead.id, e);
+        };
+    }
+    const editBtn = document.getElementById('crm-dt-edit-btn');
+    if (editBtn) {
+        editBtn.onclick = () => {
+            closeCrmDetailModal();
+            openCrmEditModal(lead.id);
+        };
+    }
+
+    modal.style.display = 'flex';
+}
+
+function closeCrmDetailModal() {
+    activeDetailLeadId = null;
+    const modal = document.getElementById('crm-detail-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function onDetailStageChange(nextStage, selectEl) {
+    if (!activeDetailLeadId) return;
+    updateCrmStage(activeDetailLeadId, nextStage, selectEl);
+}
+
+function openPostCallFromDetail() {
+    if (!activeDetailLeadId) return;
+    const id = activeDetailLeadId;
+    closeCrmDetailModal();
+    openPostCallModal(id);
+}
+
+function markDetailFollowupDone() {
+    if (!activeDetailLeadId) return;
+    markLeadFollowupDone(activeDetailLeadId);
+}
+
+// ============================================
+// Post-Call Auto Return Tracker & Modal (CRM-Only Notes & Follow-Up)
+// ============================================
+const POST_CALL_STORAGE_KEY = 'streettalks_pending_post_call';
+let pcSelectedOutcome = 'ANSWERED';
+let pcSelectedStage = 'INTERESTED';
+
+function readPendingPostCall() {
+    try {
+        const raw = sessionStorage.getItem(POST_CALL_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function writePendingPostCall(obj) {
+    try {
+        if (!obj) sessionStorage.removeItem(POST_CALL_STORAGE_KEY);
+        else sessionStorage.setItem(POST_CALL_STORAGE_KEY, JSON.stringify(obj));
+    } catch (e) {}
+}
+
+function trackOutgoingCall(leadId, event) {
+    if (event) event.stopPropagation();
+    if (!leadId) return;
+    writePendingPostCall({
+        leadId,
+        ts: Date.now(),
+        leftPage: false
+    });
+}
+
+function markPendingCallLeftPage() {
+    const pending = readPendingPostCall();
+    if (pending && !pending.leftPage && (Date.now() - pending.ts) < 2 * 60 * 60 * 1000) {
+        pending.leftPage = true;
+        writePendingPostCall(pending);
+    }
+}
+
+function checkPendingPostCall(fromDataLoad = false) {
+    const pending = readPendingPostCall();
+    if (!pending || !pending.leadId) return;
+    const elapsed = Date.now() - Number(pending.ts || 0);
+    // Expire stale pending calls older than 2 hours
+    if (elapsed > 2 * 60 * 60 * 1000) {
+        writePendingPostCall(null);
+        return;
+    }
+    // Wait until user actually left the page (dialer opened) OR tab reloaded after > 2.5s
+    if (!pending.leftPage && !(fromDataLoad && elapsed > 2500)) {
+        return;
+    }
+    // Ensure leads cache is loaded and PIN screen is unlocked before showing modal
+    const pinOverlay = document.getElementById('pin-lock-overlay');
+    if (pinOverlay && pinOverlay.style.display !== 'none') return;
+    const lead = allLeadsCache.find((l) => l.id === pending.leadId);
+    if (!lead) return;
+
+    writePendingPostCall(null);
+    setTimeout(() => {
+        openPostCallModal(lead.id);
+    }, 220);
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+        markPendingCallLeftPage();
+    } else if (document.visibilityState === 'visible') {
+        checkPendingPostCall(false);
+    }
+});
+
+window.addEventListener('blur', () => {
+    markPendingCallLeftPage();
+});
+
+window.addEventListener('focus', () => {
+    checkPendingPostCall(false);
+});
+
+window.addEventListener('pageshow', () => {
+    checkPendingPostCall(false);
+});
+
+function showPostCallError(msg) {
+    const errEl = document.getElementById('pc-error');
+    if (!errEl) return;
+    if (msg) {
+        errEl.innerText = msg;
+        errEl.style.display = 'block';
+    } else {
+        errEl.innerText = '';
+        errEl.style.display = 'none';
+    }
+}
+
+function openPostCallModal(leadId, options = {}) {
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    if (!lead) return;
+
+    document.getElementById('pc-lead-id').value = lead.id;
+    const subEl = document.getElementById('pc-lead-subtitle');
+    if (subEl) {
+        subEl.innerText = `${lead.customer_name || 'Unknown'} · ${formatDisplayPhone(lead.phone_number)}`;
+    }
+
+    const existingStage = getLeadCrmStage(lead);
+    const defaultStage = options.defaultStage
+        || (['INTERESTED', 'FOLLOW_UP', 'CONTACTED', 'QUOTATION_SENT', 'AWAITING_DECISION', 'TOKEN_RECEIVED', 'CONVERTED', 'NOT_INTERESTED'].includes(existingStage)
+            ? existingStage
+            : 'INTERESTED');
+
+    const defaultOutcome = options.defaultOutcome || (existingStage === 'CALLED_NO_RESPONSE' && !options.defaultStage ? 'NOT_TAKEN' : 'ANSWERED');
+    pcSelectedStage = defaultStage;
+    selectPostCallOutcome(defaultOutcome);
+    selectPostCallStage(defaultStage);
+
+    // Pre-fill existing active follow-up date & time if present
+    const fuDateEl = document.getElementById('pc-followup-date');
+    const fuTimeEl = document.getElementById('pc-followup-time');
+    if (lead.followup_at && !lead.followup_done) {
+        const dt = new Date(lead.followup_at);
+        if (!Number.isNaN(dt.getTime())) {
+            if (fuDateEl) fuDateEl.value = formatLocalDateInput(dt);
+            if (fuTimeEl) fuTimeEl.value = formatLocalTimeInput(dt);
+        }
+    } else {
+        if (fuDateEl) fuDateEl.value = '';
+        if (fuTimeEl) fuTimeEl.value = '';
+    }
+
+    const notesEl = document.getElementById('pc-notes');
+    if (notesEl) notesEl.value = lead.crm_notes || '';
+
+    showPostCallError('');
+    const modal = document.getElementById('post-call-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function closePostCallModal() {
+    const modal = document.getElementById('post-call-modal');
+    if (modal) modal.style.display = 'none';
+    showPostCallError('');
+}
+
+function selectPostCallOutcome(outcome) {
+    pcSelectedOutcome = outcome === 'NOT_TAKEN' ? 'NOT_TAKEN' : 'ANSWERED';
+    const notTakenBtn = document.getElementById('pc-outcome-not-taken');
+    const answeredBtn = document.getElementById('pc-outcome-answered');
+    const stageSec = document.getElementById('pc-stage-section');
+
+    if (notTakenBtn) {
+        notTakenBtn.classList.add('is-not-taken');
+        notTakenBtn.classList.toggle('active', pcSelectedOutcome === 'NOT_TAKEN');
+    }
+    if (answeredBtn) {
+        answeredBtn.classList.toggle('active', pcSelectedOutcome === 'ANSWERED');
+    }
+    if (stageSec) {
+        stageSec.style.display = pcSelectedOutcome === 'ANSWERED' ? 'flex' : 'none';
+    }
+    updatePostCallFollowupVisibility();
+}
+
+function selectPostCallStage(stageKey) {
+    pcSelectedStage = stageKey || 'INTERESTED';
+    document.querySelectorAll('#pc-stage-chips .pc-stage-chip').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-stage') === pcSelectedStage);
+    });
+    updatePostCallFollowupVisibility();
+}
+
+function updatePostCallFollowupVisibility() {
+    const fuSec = document.getElementById('pc-followup-section');
+    const reqTag = document.getElementById('pc-followup-req-tag');
+    if (!fuSec) return;
+
+    const isClosed = pcSelectedOutcome === 'ANSWERED' && ['CONVERTED', 'NOT_INTERESTED'].includes(pcSelectedStage);
+    fuSec.style.display = isClosed ? 'none' : 'flex';
+    if (reqTag) {
+        reqTag.innerText = (pcSelectedOutcome === 'ANSWERED' && pcSelectedStage === 'FOLLOW_UP')
+            ? '(Required)'
+            : '(Optional)';
+    }
+}
+
+function applyPostCallPreset(preset) {
+    const now = new Date();
+    let target = new Date(now);
+    if (preset === '2H') {
+        target = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+    } else if (preset === 'TODAY_5PM') {
+        target.setHours(17, 0, 0, 0);
+        if (target.getTime() <= now.getTime() + 15 * 60 * 1000) {
+            target.setDate(target.getDate() + 1);
+            target.setHours(10, 0, 0, 0);
+        }
+    } else if (preset === 'TOMORROW_10AM') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(10, 0, 0, 0);
+    } else if (preset === '3D') {
+        target.setDate(target.getDate() + 3);
+        target.setHours(10, 0, 0, 0);
+    } else if (preset === '7D') {
+        target.setDate(target.getDate() + 7);
+        target.setHours(10, 0, 0, 0);
+    }
+    const fuDateEl = document.getElementById('pc-followup-date');
+    const fuTimeEl = document.getElementById('pc-followup-time');
+    if (fuDateEl) fuDateEl.value = formatLocalDateInput(target);
+    if (fuTimeEl) fuTimeEl.value = formatLocalTimeInput(target);
+}
+
+function clearPostCallFollowup() {
+    const fuDateEl = document.getElementById('pc-followup-date');
+    const fuTimeEl = document.getElementById('pc-followup-time');
+    if (fuDateEl) fuDateEl.value = '';
+    if (fuTimeEl) fuTimeEl.value = '';
+}
+
+async function savePostCallUpdate() {
+    const leadId = document.getElementById('pc-lead-id')?.value?.trim();
+    if (!leadId) return;
+    showPostCallError('');
+
+    const finalStage = pcSelectedOutcome === 'NOT_TAKEN' ? 'CALLED_NO_RESPONSE' : pcSelectedStage;
+    const finalCallStatus = pcSelectedOutcome === 'NOT_TAKEN' ? 'NOT_TAKEN' : 'CALLED';
+    const isClosed = ['CONVERTED', 'NOT_INTERESTED'].includes(finalStage);
+
+    const fuDate = document.getElementById('pc-followup-date')?.value || '';
+    const fuTime = document.getElementById('pc-followup-time')?.value || '';
+    if (finalStage === 'FOLLOW_UP' && !fuDate) {
+        showPostCallError('Please select a Follow-Up Date (or tap a quick preset above).');
+        return;
+    }
+
+    const followupIso = (!isClosed && fuDate) ? combineDateTimeToIso(fuDate, fuTime) : null;
+    const notes = (document.getElementById('pc-notes')?.value || '').trim();
+
+    const saveBtn = document.getElementById('pc-save-btn');
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerText = 'Saving...';
+    }
+
+    try {
+        const payload = {
+            crm_stage: finalStage,
+            call_status: finalCallStatus,
+            last_call_outcome: pcSelectedOutcome,
+            notes
+        };
+        if (isClosed) {
+            payload.followup_done = true;
+        } else if (followupIso) {
+            payload.followup_at = followupIso;
+            payload.followup_done = false;
+        } else {
+            payload.followup_at = null;
+            payload.followup_done = false;
+        }
+
+        const res = await fetch(`/api/admin/leads/${leadId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Could not save call update');
+
+        const idx = allLeadsCache.findIndex((l) => l.id === leadId);
+        if (idx !== -1 && data.lead) {
+            allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
+        }
+
+        // Keep WhatsApp Chat view clean: update ONLY its simple Called / Not Taken header badge
+        if (currentLeadId === leadId && data.lead) {
+            const callStatus = data.lead.call_status || (data.lead.called ? 'CALLED' : 'NOT_CALLED');
+            const detailBadges = document.getElementById('detail-badges');
+            if (detailBadges) {
+                const calledHeaderBadge = callStatus === 'CALLED'
+                    ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+                    : (callStatus === 'NOT_TAKEN'
+                        ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
+                        : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
+                detailBadges.innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(data.lead)}`;
+            }
+            if (typeof updateMenuCalledState === 'function') {
+                updateMenuCalledState(callStatus === 'CALLED');
+            }
+        }
+
+        closePostCallModal();
+        renderLeads();
+        renderCrmPanel(true);
+    } catch (err) {
+        console.error('Post-call update error:', err);
+        showPostCallError(err.message || 'Failed to save update.');
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerText = '💾 Save to CRM';
+        }
+    }
+}
+
+function clearEditFollowupFields() {
+    const dEl = document.getElementById('crm-edit-followup-date');
+    const tEl = document.getElementById('crm-edit-followup-time');
+    if (dEl) dEl.value = '';
+    if (tEl) tEl.value = '';
 }
 
 function openChatFromCrm(leadId) {
     const lead = allLeadsCache.find((l) => l.id === leadId);
     if (lead) {
         loadLeadDetail(lead);
+    }
+}
+
+async function updateCrmStage(leadId, nextStage, selectEl) {
+    if (selectEl) {
+        const nextMeta = CRM_STAGE_MAP[nextStage] || CRM_STAGES[0];
+        selectEl.className = `crm-stage-select ${nextMeta.cssClass}`;
+        selectEl.blur();
+    }
+    const lead = allLeadsCache.find((l) => l.id === leadId);
+    const prevStage = lead ? getLeadCrmStage(lead) : null;
+    if (lead) lead.crm_stage = nextStage;
+
+    try {
+        const res = await fetch(`/api/admin/leads/${leadId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ crm_stage: nextStage })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update stage');
+
+        if (lead && data.lead) {
+            Object.assign(lead, data.lead);
+        }
+        renderLeads();
+        renderCrmPanel(true);
+        if (activeDetailLeadId === leadId) openCrmDetailModal(leadId);
+
+        // If user switched stage to Follow-Up Needed without a scheduled date yet, prompt date/time immediately
+        if (nextStage === 'FOLLOW_UP' && lead && (!lead.followup_at || lead.followup_done)) {
+            if (activeDetailLeadId === leadId) closeCrmDetailModal();
+            openPostCallModal(leadId, { defaultOutcome: 'ANSWERED', defaultStage: 'FOLLOW_UP' });
+        }
+    } catch (err) {
+        console.error('CRM stage update error:', err);
+        if (lead && prevStage) lead.crm_stage = prevStage;
+        renderCrmPanel(true);
+        alert('Failed to update pipeline stage.');
     }
 }
 
@@ -5183,9 +6076,10 @@ async function updateCrmCallStatus(leadId, nextStatus) {
         if (data.success && lead) {
             lead.called = data.called;
             lead.call_status = data.call_status;
+            if (data.crm_stage) lead.crm_stage = data.crm_stage;
             lead.called_at = data.called ? new Date().toISOString() : null;
             renderLeads();
-            renderCrmPanel();
+            renderCrmPanel(true);
         }
     } catch (err) {
         console.error('CRM call status update error:', err);
@@ -5226,7 +6120,11 @@ function openCrmAddModal() {
     document.getElementById('crm-edit-budget').value = '';
     document.getElementById('crm-edit-timeline').value = '';
     document.getElementById('crm-edit-source').value = 'MANUAL';
-    document.getElementById('crm-edit-call-status').value = 'NOT_CALLED';
+    const stageSel = document.getElementById('crm-edit-stage');
+    if (stageSel) stageSel.value = 'NEW_LEAD';
+    clearEditFollowupFields();
+    const callHidden = document.getElementById('crm-edit-call-status');
+    if (callHidden) callHidden.value = 'NOT_CALLED';
     document.getElementById('crm-edit-notes').value = '';
     syncCrmEditScore(50);
     showCrmModalError('');
@@ -5266,9 +6164,26 @@ function openCrmEditModal(leadId) {
         const mapped = srcVal === 'ORGANIC_WHATSAPP' ? 'WHATSAPP' : (srcVal.includes('META') ? 'META_AD' : srcVal);
         srcSel.value = Array.from(srcSel.options).some((o) => o.value === mapped) ? mapped : 'MANUAL';
     }
-    const callSel = document.getElementById('crm-edit-call-status');
-    if (callSel) {
-        callSel.value = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+    const stageSel = document.getElementById('crm-edit-stage');
+    if (stageSel) {
+        stageSel.value = getLeadCrmStage(lead);
+    }
+    const editFuDate = document.getElementById('crm-edit-followup-date');
+    const editFuTime = document.getElementById('crm-edit-followup-time');
+    if (lead.followup_at && !lead.followup_done) {
+        const dt = new Date(lead.followup_at);
+        if (!Number.isNaN(dt.getTime())) {
+            if (editFuDate) editFuDate.value = formatLocalDateInput(dt);
+            if (editFuTime) editFuTime.value = formatLocalTimeInput(dt);
+        } else {
+            clearEditFollowupFields();
+        }
+    } else {
+        clearEditFollowupFields();
+    }
+    const callHidden = document.getElementById('crm-edit-call-status');
+    if (callHidden) {
+        callHidden.value = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     }
     document.getElementById('crm-edit-notes').value = lead.crm_notes || lead.requirements || '';
     syncCrmEditScore(score);
@@ -5330,6 +6245,10 @@ async function saveCrmLeadEdit() {
         saveBtn.innerText = isAddMode ? 'Adding...' : 'Saving...';
     }
     try {
+        const selectedStage = document.getElementById('crm-edit-stage')?.value || 'NEW_LEAD';
+        const editFuDate = document.getElementById('crm-edit-followup-date')?.value || '';
+        const editFuTime = document.getElementById('crm-edit-followup-time')?.value || '';
+        const editFollowupIso = editFuDate ? combineDateTimeToIso(editFuDate, editFuTime) : null;
         const payload = {
             customer_name: customerName,
             lead_score: Number(document.getElementById('crm-edit-score').value),
@@ -5340,7 +6259,8 @@ async function saveCrmLeadEdit() {
             budget: document.getElementById('crm-edit-budget').value.trim(),
             timeline: document.getElementById('crm-edit-timeline').value.trim(),
             source: document.getElementById('crm-edit-source').value,
-            call_status: document.getElementById('crm-edit-call-status').value,
+            crm_stage: selectedStage,
+            followup_at: editFollowupIso,
             notes: document.getElementById('crm-edit-notes').value.trim()
         };
         if (isAddMode) {
@@ -5365,7 +6285,7 @@ async function saveCrmLeadEdit() {
         }
         closeCrmEditModal();
         renderLeads();
-        renderCrmPanel();
+        renderCrmPanel(true);
     } catch (err) {
         console.error('CRM save error:', err);
         showCrmModalError(err.message || 'Could not save lead.');
@@ -5385,16 +6305,38 @@ window.openCrmAddModal = openCrmAddModal;
 window.toggleCrmPanel = toggleCrmPanel;
 window.showCrmPanel = showCrmPanel;
 window.hideCrmPanel = hideCrmPanel;
+window.setCrmSourceTab = setCrmSourceTab;
 window.setCrmFilter = setCrmFilter;
+window.onCrmPriorityChange = onCrmPriorityChange;
+window.onCrmMonthChange = onCrmMonthChange;
 window.onCrmSearchInput = onCrmSearchInput;
 window.clearCrmSearch = clearCrmSearch;
 window.onCrmSortChange = onCrmSortChange;
 window.openChatFromCrm = openChatFromCrm;
+window.updateCrmStage = updateCrmStage;
 window.updateCrmCallStatus = updateCrmCallStatus;
 window.openCrmEditModal = openCrmEditModal;
 window.closeCrmEditModal = closeCrmEditModal;
 window.syncCrmEditScore = syncCrmEditScore;
 window.saveCrmLeadEdit = saveCrmLeadEdit;
+window.clearEditFollowupFields = clearEditFollowupFields;
+window.formatDialablePhone = formatDialablePhone;
+window.handleDrawerCallClick = handleDrawerCallClick;
+window.toggleUpcomingFollowups = toggleUpcomingFollowups;
+window.markLeadFollowupDone = markLeadFollowupDone;
+window.openCrmDetailModal = openCrmDetailModal;
+window.closeCrmDetailModal = closeCrmDetailModal;
+window.onDetailStageChange = onDetailStageChange;
+window.openPostCallFromDetail = openPostCallFromDetail;
+window.markDetailFollowupDone = markDetailFollowupDone;
+window.trackOutgoingCall = trackOutgoingCall;
+window.openPostCallModal = openPostCallModal;
+window.closePostCallModal = closePostCallModal;
+window.selectPostCallOutcome = selectPostCallOutcome;
+window.selectPostCallStage = selectPostCallStage;
+window.applyPostCallPreset = applyPostCallPreset;
+window.clearPostCallFollowup = clearPostCallFollowup;
+window.savePostCallUpdate = savePostCallUpdate;
 window.toggleVoiceRecording = toggleVoiceRecording;
 window.stopAndPreviewRecording = stopAndPreviewRecording;
 window.cancelVoiceRecording = cancelVoiceRecording;
