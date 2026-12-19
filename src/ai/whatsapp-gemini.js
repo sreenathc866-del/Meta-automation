@@ -189,7 +189,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
     // Construct history messages ensuring it alternates correctly and starts with user
     const contents = [];
 
-    let historyToUse = [...conversationHistory];
+    let historyToUse = [...conversationHistory].slice(-12);
     while (historyToUse.length > 0 && historyToUse[0].role !== 'user') {
       historyToUse.shift();
     }
@@ -238,7 +238,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
             lead_score: { type: "INTEGER", description: "Numeric purchase-intent score from 0 to 100. 75-100 = HIGH, 45-74 = MEDIUM, 0-44 = LOW." },
             score_tier: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW"] },
             human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, has a HIGH score (75+) ready-to-buy signal, needs management approval/discount, has a complex complaint, or asks for details missing from the knowledge base." },
-            send_sample_photos: { type: "BOOLEAN", description: "True if the customer showed interest, asked for photos, sample work/ad screens, models, or rates where sample photos help build confidence." }
+            send_sample_photos: { type: "BOOLEAN", description: "True ONLY if the customer explicitly asks for photos/images/samples/rate card OR shows clear interest to buy/book (lead_score >= 75). Do NOT set true for casual greetings or basic questions." }
           },
           required: ["urgency", "lead_score", "score_tier", "human_needed"]
         }
@@ -251,7 +251,9 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
       return { response_text: "", lead_data: {} };
     }
 
-    let retries = 5;
+    let retries = 4;
+    const retryDelays = [1500, 3000, 6000];
+    let attempt = 0;
     while (retries > 0) {
       const modelName = getGeminiModel();
       try {
@@ -262,6 +264,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
           config: {
             systemInstruction: systemInstruction,
             temperature: 0.35, // Natural human-like sales phrasing while keeping strict JSON extraction
+            maxOutputTokens: 350,
             responseMimeType: "application/json",
             responseSchema: responseSchema,
           }
@@ -274,14 +277,15 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
           console.warn('[WhatsApp] GEMINI_API_KEY removed during request. Stopping retries.');
           return { response_text: "", lead_data: {} };
         }
-        console.error(`[WhatsApp] Gemini API Error (Retries left: ${retries - 1}):`, error.message || error);
+        const errStr = error.message || String(error);
+        console.error(`[WhatsApp] Gemini API Error (Retries left: ${retries - 1}):`, errStr);
         retries--;
         if (retries === 0) {
           console.error('[WhatsApp] Gemini API failed after all retries. Silently ignoring to prevent AI-like fallback messages.');
           sendSystemAlert({
             category: 'AI',
             title: 'WhatsApp Gemini AI Failed After Retries',
-            message: error.message || String(error),
+            message: errStr,
             details: `Model: ${modelName}`
           }).catch(() => {});
           return {
@@ -289,7 +293,10 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
             lead_data: {}
           };
         }
-        await new Promise(resolve => setTimeout(resolve, 12000));
+        const isRateLimit = errStr.includes('429') || errStr.toLowerCase().includes('quota') || errStr.toLowerCase().includes('rate');
+        const waitMs = isRateLimit ? 8000 : (retryDelays[attempt] || 3000);
+        attempt++;
+        await new Promise(resolve => setTimeout(resolve, waitMs));
       }
     }
   } catch (outerError) {

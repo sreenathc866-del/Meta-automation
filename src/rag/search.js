@@ -4,14 +4,29 @@ const { db } = require('../services/firebase');
 const fs = require('fs');
 const path = require('path');
 
-// Read local knowledge file on demand so updates reflect immediately
+// In-memory cache for local knowledge.md (reloads automatically if file changes)
+let cachedLocalKnowledge = null;
+let cachedLocalKnowledgeMtime = 0;
+
 function getLocalKnowledge() {
   const knowledgePath = path.join(__dirname, '../../data/oqulix/knowledge.md');
-  if (fs.existsSync(knowledgePath)) {
-    return fs.readFileSync(knowledgePath, 'utf8');
+  try {
+    if (!fs.existsSync(knowledgePath)) return '';
+    const stat = fs.statSync(knowledgePath);
+    if (cachedLocalKnowledge === null || stat.mtimeMs !== cachedLocalKnowledgeMtime) {
+      cachedLocalKnowledge = fs.readFileSync(knowledgePath, 'utf8');
+      cachedLocalKnowledgeMtime = stat.mtimeMs;
+    }
+    return cachedLocalKnowledge;
+  } catch (e) {
+    return '';
   }
-  return '';
 }
+
+// Cache whether Firestore vector `documents` collection is empty (avoids ~3-4s wasted roundtrip per message)
+let vectorDocsEmptyCheckedAt = 0;
+let vectorDocsIsEmpty = false;
+const EMPTY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 function cosineSimilarity(vecA, vecB) {
   if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
@@ -28,49 +43,55 @@ function cosineSimilarity(vecA, vecB) {
 }
 
 /**
- * Searches the knowledge base for relevant Oqulix information.
- * Uses Firestore document embeddings with cosine similarity,
- * and falls back to local data/oqulix/knowledge.md if not populated or on error.
- * @param {string} question - The user's question
- * @returns {Promise<string>} - The concatenated relevant context
+ * Searches the knowledge base for relevant information.
+ * Uses Firestore vector embeddings if populated, with fast in-memory caching for local knowledge.md.
  */
 async function searchOqulixKnowledge(question) {
-  try {
-    const docsSnap = await db.collection('documents').get();
-    if (!docsSnap.empty && isGeminiConfigured()) {
-      // 1. Create embedding for the question
-      const ai = getGeminiClient();
-      const response = await ai.models.embedContent({
-        model: getEmbeddingModel(),
-        contents: question,
-      });
-      const queryEmbedding = response.embeddings[0].values;
+  const skipVectorLookup = vectorDocsIsEmpty && (Date.now() - vectorDocsCheckedAtSafe() < EMPTY_CACHE_TTL_MS);
 
-      const scoredDocs = [];
-      docsSnap.forEach(doc => {
-        const data = doc.data();
-        if (data.embedding && Array.isArray(data.embedding)) {
-          const score = cosineSimilarity(queryEmbedding, data.embedding);
-          if (score >= 0.30) {
-            scoredDocs.push({ content: data.content, score });
+  if (!skipVectorLookup) {
+    try {
+      const docsSnap = await db.collection('documents').get();
+      if (docsSnap.empty) {
+        vectorDocsIsEmpty = true;
+        vectorDocsEmptyCheckedAt = Date.now();
+      } else if (isGeminiConfigured()) {
+        vectorDocsIsEmpty = false;
+        const ai = getGeminiClient();
+        const response = await ai.models.embedContent({
+          model: getEmbeddingModel(),
+          contents: question,
+        });
+        const queryEmbedding = response.embeddings[0].values;
+
+        const scoredDocs = [];
+        docsSnap.forEach(doc => {
+          const data = doc.data();
+          if (data.embedding && Array.isArray(data.embedding)) {
+            const score = cosineSimilarity(queryEmbedding, data.embedding);
+            if (score >= 0.30) {
+              scoredDocs.push({ content: data.content, score });
+            }
           }
+        });
+
+        scoredDocs.sort((a, b) => b.score - a.score);
+        const topDocs = scoredDocs.slice(0, 3);
+
+        if (topDocs.length > 0) {
+          return topDocs.map(doc => doc.content).join('\n\n---\n\n');
         }
-      });
-
-      scoredDocs.sort((a, b) => b.score - a.score);
-      const topDocs = scoredDocs.slice(0, 3);
-
-      if (topDocs.length > 0) {
-        return topDocs.map(doc => doc.content).join('\n\n---\n\n');
       }
+    } catch (err) {
+      console.error('Vector search error, falling back to local knowledge:', err.message);
     }
-  } catch (err) {
-    console.error('Vector search error, falling back to local knowledge:', err.message);
   }
 
-  // Fallback to local knowledge base file
-  console.log('[RAG] Using local knowledge.md context fallback.');
   return getLocalKnowledge();
+}
+
+function vectorDocsCheckedAtSafe() {
+  return vectorDocsEmptyCheckedAt || 0;
 }
 
 module.exports = {

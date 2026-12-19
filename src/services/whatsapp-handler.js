@@ -449,64 +449,68 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       return;
     }
 
-    // Save incoming message
+    // Save incoming message, update lead unread count, and fetch history IN PARALLEL for fast response
     if (lead) {
-      try {
-        await db.collection('conversations').add({
+      const incomingTimestamp = new Date().toISOString();
+      const leadDocRef = db.collection('leads').doc(lead.id);
+      const currentUnread = Number(lead.unread_count || 0);
+      const baselineScore = resolveLegacyScore(lead);
+      const baselineTier = getScoreTier(baselineScore);
+      const leadUpdates = {
+        unread_count: currentUnread + 1,
+        last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
+        last_message_sender: 'customer',
+        updated_at: incomingTimestamp
+      };
+      if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
+        leadUpdates.customer_name = String(customerName).trim();
+        lead.customer_name = leadUpdates.customer_name;
+      }
+      if (lead.lead_score === undefined || lead.lead_score === null || !Number.isFinite(Number(lead.lead_score))) {
+        leadUpdates.lead_score = baselineScore;
+        lead.lead_score = baselineScore;
+      }
+      if (!lead.score_tier || lead.lead_status === 'BROADCAST' || ['HOT', 'WARM', 'COLD', 'UNQUALIFIED'].includes(String(lead.lead_status || '').toUpperCase())) {
+        leadUpdates.score_tier = baselineTier;
+        leadUpdates.lead_status = baselineTier;
+        lead.score_tier = baselineTier;
+        lead.lead_status = baselineTier;
+      }
+      lead.unread_count = currentUnread + 1;
+
+      const [, , historySnap] = await Promise.all([
+        db.collection('conversations').add({
           lead_id: lead.id,
           sender: 'customer',
           message: incomingMessage,
-          timestamp: new Date().toISOString()
-        });
-      } catch (insertErr) {
-        console.error('[WhatsApp] Failed to save customer message:', insertErr);
-      }
+          timestamp: incomingTimestamp
+        }).catch(insertErr => {
+          console.error('[WhatsApp] Failed to save customer message:', insertErr);
+        }),
+        leadDocRef.update(leadUpdates).catch(leadUpErr => {
+          console.error('[WhatsApp] Failed to update lead unread status:', leadUpErr);
+        }),
+        db.collection('conversations').where('lead_id', '==', lead.id).get().catch(convErr => {
+          console.warn('[WhatsApp] Failed to fetch conversation history:', convErr.message);
+          return { empty: true, docs: [] };
+        })
+      ]);
 
-      // Update lead with unread counter, name (if improved), baseline score, last message preview, and latest timestamp
-      try {
-        const leadDocRef = db.collection('leads').doc(lead.id);
-        const currentUnread = Number(lead.unread_count || 0);
-        const baselineScore = resolveLegacyScore(lead);
-        const baselineTier = getScoreTier(baselineScore);
-        const leadUpdates = {
-          unread_count: currentUnread + 1,
-          last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
-          last_message_sender: 'customer',
-          updated_at: new Date().toISOString()
-        };
-        if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
-          leadUpdates.customer_name = String(customerName).trim();
-          lead.customer_name = leadUpdates.customer_name;
-        }
-        if (lead.lead_score === undefined || lead.lead_score === null || !Number.isFinite(Number(lead.lead_score))) {
-          leadUpdates.lead_score = baselineScore;
-          lead.lead_score = baselineScore;
-        }
-        if (!lead.score_tier || lead.lead_status === 'BROADCAST' || ['HOT', 'WARM', 'COLD', 'UNQUALIFIED'].includes(String(lead.lead_status || '').toUpperCase())) {
-          leadUpdates.score_tier = baselineTier;
-          leadUpdates.lead_status = baselineTier;
-          lead.score_tier = baselineTier;
-          lead.lead_status = baselineTier;
-        }
-        await leadDocRef.update(leadUpdates);
-        lead.unread_count = currentUnread + 1;
-      } catch (leadUpErr) {
-        console.error('[WhatsApp] Failed to update lead unread status:', leadUpErr);
-      }
-
-      // Fetch history (get latest 10 messages) without requiring a composite index in Firestore
+      // Build chronological history (including current message if read raced ahead of write)
       let chronologicalHistory = [];
-      try {
-        const historySnap = await db.collection('conversations')
-          .where('lead_id', '==', lead.id)
-          .get();
-        if (!historySnap.empty) {
-          const allMsgs = historySnap.docs.map(doc => doc.data());
-          allMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-          chronologicalHistory = allMsgs.slice(-20);
-        }
-      } catch (convErr) {
-        console.warn('[WhatsApp] Failed to fetch conversation history:', convErr.message);
+      if (historySnap && !historySnap.empty) {
+        const allMsgs = historySnap.docs.map(doc => doc.data());
+        allMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
+        chronologicalHistory = allMsgs.slice(-16);
+      }
+      const lastEntry = chronologicalHistory[chronologicalHistory.length - 1];
+      if (!lastEntry || lastEntry.timestamp !== incomingTimestamp || lastEntry.sender !== 'customer') {
+        chronologicalHistory.push({
+          lead_id: lead.id,
+          sender: 'customer',
+          message: incomingMessage,
+          timestamp: incomingTimestamp
+        });
       }
 
       if (chronologicalHistory.length > 0) {
@@ -568,8 +572,9 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.warn('[WhatsApp] Proceeding with AI response using local knowledge base.');
   }
 
+  // Send read receipt (blue ticks) in background so it never delays the AI reply
   if (messageId) {
-    await markMessageAsRead(messageId);
+    markMessageAsRead(messageId).catch(() => {});
   }
 
   // Check active AI training profile
@@ -667,48 +672,56 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.log(`[WhatsApp] AI Response was empty. Skipping sending to WhatsApp.`);
   }
 
-  // 4b. Automatically send sample photos ONLY if active profile enables sample photos (ONLY ONCE per customer)
+  // 4b. Automatically send sample photos ONLY when customer asks for photos OR shows buying interest (75+ score)
   const effectiveScore = leadData.lead_score !== undefined
     ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
     : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
-  const wantsPhotos = activeProfile.sendSamplePhotos && (leadData.send_sample_photos || effectiveScore >= 75) && !alreadySent;
+  const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|brochure|rate\s*card|models?)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ)/.test(incomingMessage);
+  const wantsPhotos = activeProfile.sendSamplePhotos && (
+    explicitPhotoRequest ||
+    leadData.send_sample_photos ||
+    (effectiveScore >= 75 && !alreadySent)
+  );
 
   if (wantsPhotos) {
-    // Mark immediately to prevent duplicate runs
+    // Mark immediately to prevent duplicate runs from score alone
     photosSentNumbers.add(phoneNumber);
     if (lead) {
       lead.samples_sent = true;
       db.collection('leads').doc(lead.id).update({ samples_sent: true }).catch(() => {});
     }
 
-    try {
-      const baseUrl = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl || 'https://meta-automation-9mr8.onrender.com';
-      let sampleImages = [];
-      if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
-        sampleImages = activeProfile.sampleImages
-          .map(img => img.startsWith('http') ? img : (baseUrl ? `${baseUrl}${img}` : ''))
-          .filter(Boolean);
-      } else if (activeProfile.id === 'autorickshaw_ads' && baseUrl) {
-        sampleImages = [
-          `${baseUrl}/images/autoads_screen_live.jpg`,
-          `${baseUrl}/images/autoads_pricing_proposal.jpg`,
-          `${baseUrl}/images/autoads_malayalam_offer.jpg`
-        ];
-      } else if (!baseUrl) {
-        console.warn('[WhatsApp] Skipping relative sample photos: set BASE_URL in .env to enable public image links.');
-      }
-
-      if (sampleImages.length > 0) {
-        console.log(`[WhatsApp] Automatically sending ${sampleImages.length} sample photo(s) to ${phoneNumber} (first and only time)...`);
-        for (const imgUrl of sampleImages) {
-          await sendWhatsAppMedia(phoneNumber, 'image', imgUrl);
-          await new Promise(res => setTimeout(res, 800)); // slight pause between photos
+    // Send sample photos in the background so they never block subsequent customer replies
+    (async () => {
+      try {
+        const rawBase = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl || '';
+        const isLocalBase = !rawBase || /localhost|127\.0\.0\.1/i.test(rawBase);
+        const baseUrl = isLocalBase ? 'https://meta-automation-9mr8.onrender.com' : rawBase.replace(/\/+$/, '');
+        let sampleImages = [];
+        if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
+          sampleImages = activeProfile.sampleImages
+            .map(img => img.startsWith('http') ? img : `${baseUrl}${img}`)
+            .filter(Boolean);
+        } else if (activeProfile.id === 'autorickshaw_ads') {
+          sampleImages = [
+            `${baseUrl}/images/autoads_screen_live.jpg`,
+            `${baseUrl}/images/autoads_pricing_proposal.jpg`,
+            `${baseUrl}/images/autoads_malayalam_offer.jpg`
+          ];
         }
+
+        if (sampleImages.length > 0) {
+          console.log(`[WhatsApp] Automatically sending ${sampleImages.length} sample photo(s) to ${phoneNumber} (first and only time)...`);
+          for (const imgUrl of sampleImages) {
+            await sendWhatsAppMedia(phoneNumber, 'image', imgUrl);
+            await new Promise(res => setTimeout(res, 600));
+          }
+        }
+      } catch (mediaErr) {
+        console.warn('[WhatsApp] Error auto-sending sample images:', mediaErr.message);
       }
-    } catch (mediaErr) {
-      console.warn('[WhatsApp] Error auto-sending sample images:', mediaErr.message);
-    }
+    })();
   }
 
   // 5. Save AI response and update lead in DB (if DB available)
