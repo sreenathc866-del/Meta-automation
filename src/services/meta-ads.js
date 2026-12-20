@@ -138,14 +138,73 @@ async function getPagesAndInstagramAccounts() {
 
 /**
  * Search interest targeting or location targeting using Meta's search API.
+ * When searching 'adgeolocation' with a user's countryCode / regionName,
+ * local regions & neighborhoods matching the user's current location are fetched
+ * first via Meta's country_code filter and ranked ahead of foreign places.
  */
-async function searchTargeting(type = 'adinterest', query) {
+async function searchTargeting(type = 'adinterest', query, options = {}) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${getGraphBaseUrl()}/search`, {
+  const graphBase = getGraphBaseUrl();
+  const cleanType = String(type || 'adinterest').trim();
+  const countryCode = String(options.countryCode || '').trim().toUpperCase();
+  const regionName = String(options.regionName || '').trim().toLowerCase();
+
+  if (cleanType === 'adgeolocation' && /^[A-Z]{2}$/.test(countryCode)) {
+    const localReq = axios.get(`${graphBase}/search`, {
+      params: {
+        type: 'adgeolocation',
+        q: query,
+        country_code: countryCode,
+        limit: 20,
+        access_token: token
+      }
+    });
+    const globalReq = axios.get(`${graphBase}/search`, {
+      params: {
+        type: 'adgeolocation',
+        q: query,
+        limit: 10,
+        access_token: token
+      }
+    });
+
+    const [localRes, globalRes] = await Promise.allSettled([localReq, globalReq]);
+    const localItems = localRes.status === 'fulfilled' ? (localRes.value.data?.data || []) : [];
+    const globalItems = globalRes.status === 'fulfilled' ? (globalRes.value.data?.data || []) : [];
+
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...localItems, ...globalItems]) {
+      const uid = `${item.key || ''}:${item.type || ''}:${item.name || ''}`;
+      if (seen.has(uid)) continue;
+      seen.add(uid);
+      merged.push(item);
+    }
+
+    const qLower = String(query || '').trim().toLowerCase();
+    const rankLoc = (loc) => {
+      let score = 0;
+      const cc = String(loc.country_code || '').toUpperCase();
+      const reg = String(loc.region || '').toLowerCase();
+      const name = String(loc.name || '').toLowerCase();
+      if (cc === countryCode) score += 200;
+      if (cc === countryCode && regionName && (reg.includes(regionName) || regionName.includes(reg))) score += 400;
+      if (name === qLower) score += 120;
+      else if (name.startsWith(qLower)) score += 80;
+      else if (name.includes(qLower)) score += 30;
+      if (['city', 'neighborhood', 'subcity', 'region'].includes(String(loc.type || '').toLowerCase())) score += 15;
+      return score;
+    };
+
+    merged.sort((a, b) => rankLoc(b) - rankLoc(a));
+    return merged;
+  }
+
+  const response = await axios.get(`${graphBase}/search`, {
     params: {
-      type: type, // 'adinterest' or 'adgeolocation'
+      type: cleanType,
       q: query,
       access_token: token
     }

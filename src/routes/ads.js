@@ -7,6 +7,7 @@ const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage() });
 const fs = require('fs');
 const path = require('path');
+const axios = require('axios');
 const { db, bucket } = require('../services/firebase');
 const metaAdsService = require('../services/meta-ads');
 const { getWhatsAppConfig } = require('../services/whatsapp-handler');
@@ -69,15 +70,100 @@ router.get('/accounts', async (req, res) => {
   }
 });
 
+const geoIpCache = new Map();
+const GEO_IP_CACHE_TTL_MS = 60 * 60 * 1000;
+
+function extractClientIp(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const raw = forwarded || String(req.ip || '').trim();
+  return raw.replace(/^::ffff:/, '');
+}
+
+function isPrivateOrLocalIp(ip) {
+  if (!ip) return true;
+  if (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost') return true;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip)) return true;
+  return false;
+}
+
+async function detectIpGeo(ip, cfCountry) {
+  const cacheKey = ip || 'self';
+  const cached = geoIpCache.get(cacheKey);
+  if (cached && (Date.now() - cached.ts) < GEO_IP_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  let data = {
+    country_code: (cfCountry && /^[A-Z]{2}$/i.test(cfCountry)) ? cfCountry.toUpperCase() : '',
+    country_name: '',
+    region: '',
+    city: '',
+    lat: null,
+    lon: null
+  };
+
+  try {
+    const endpoint = (!isPrivateOrLocalIp(ip))
+      ? `https://ipwho.is/${encodeURIComponent(ip)}`
+      : `https://ipwho.is/`;
+    const resp = await axios.get(endpoint, { timeout: 2500 });
+    const d = resp.data || {};
+    if (d.success !== false && d.country_code) {
+      data = {
+        country_code: String(d.country_code).toUpperCase(),
+        country_name: d.country || '',
+        region: d.region || '',
+        city: d.city || '',
+        lat: Number.isFinite(Number(d.latitude)) ? Number(d.latitude) : null,
+        lon: Number.isFinite(Number(d.longitude)) ? Number(d.longitude) : null
+      };
+    }
+  } catch (err) {
+    // Silent fallback to header / timezone hint
+  }
+
+  geoIpCache.set(cacheKey, { data, ts: Date.now() });
+  return data;
+}
+
+/**
+ * 1b. Detect current user's country/region/city for local ad targeting suggestions
+ */
+router.get('/my-location', async (req, res) => {
+  try {
+    const ip = extractClientIp(req);
+    const cfCountry = String(req.headers['cf-ipcountry'] || '').trim();
+    const geo = await detectIpGeo(isPrivateOrLocalIp(ip) ? '' : ip, cfCountry);
+    res.json({ success: true, ...geo });
+  } catch (err) {
+    res.json({ success: false, country_code: '', region: '', city: '' });
+  }
+});
+
 /**
  * 2. Search Targeting (Interests and Locations)
  */
 router.get('/targeting/search', async (req, res) => {
   try {
-    const { type = 'adinterest', q } = req.query;
+    const { type = 'adinterest', q, country_code, region } = req.query;
     if (!q) return res.json({ data: [] });
-    const results = await metaAdsService.searchTargeting(type, q);
-    res.json({ data: results });
+
+    let resolvedCountry = String(country_code || '').trim().toUpperCase();
+    let resolvedRegion = String(region || '').trim();
+
+    if (type === 'adgeolocation' && resolvedCountry !== 'ALL' && !/^[A-Z]{2}$/.test(resolvedCountry)) {
+      const ip = extractClientIp(req);
+      const cfCountry = String(req.headers['cf-ipcountry'] || '').trim();
+      const geo = await detectIpGeo(isPrivateOrLocalIp(ip) ? '' : ip, cfCountry);
+      resolvedCountry = geo.country_code || '';
+      if (!resolvedRegion) resolvedRegion = geo.region || '';
+    }
+
+    const results = await metaAdsService.searchTargeting(type, q, {
+      countryCode: resolvedCountry === 'ALL' ? '' : resolvedCountry,
+      regionName: resolvedRegion
+    });
+    res.json({ data: results, detectedCountry: resolvedCountry, detectedRegion: resolvedRegion });
   } catch (err) {
     res.status(500).json({ error: err.response?.data?.error?.message || err.message });
   }

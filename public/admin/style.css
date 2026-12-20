@@ -2963,6 +2963,7 @@ body.dark-mode .crm-mobile-stage-badge.stage-spam { background: rgba(148,163,184
     max-width: 500px;
     width: 94%;
     max-height: 90vh;
+    min-height: 0;
     padding: 0 !important;
     border-radius: 16px;
     overflow: hidden;
@@ -3005,7 +3006,9 @@ body.dark-mode .crm-mobile-stage-badge.stage-spam { background: rgba(148,163,184
     display: flex;
     flex-direction: column;
     gap: 0.9rem;
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
 }
 
@@ -3199,22 +3202,50 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
     color: #00a884;
 }
 
-.pc-datetime-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
+.pc-datetime-single {
+    width: 100%;
+    display: block;
 }
 
 .pc-input {
     width: 100%;
-    padding: 9px 11px;
-    border: 1px solid var(--border-color);
-    border-radius: 9px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1.5px solid var(--border-color);
+    border-radius: 10px;
     background: var(--bg-primary);
     color: var(--text-primary);
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     font-family: inherit;
     box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pc-input:focus {
+    border-color: #00a884;
+    box-shadow: 0 0 0 3px rgba(0, 168, 132, 0.14);
+}
+
+.pc-datetime-input {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    text-align: left;
+    color-scheme: light;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+body.dark-mode .pc-datetime-input {
+    color-scheme: dark;
+}
+
+.pc-textarea {
+    min-height: 84px;
+    line-height: 1.45;
+    resize: vertical;
 }
 
 .pc-crm-only-hint {
@@ -3361,13 +3392,51 @@ body.dark-mode .crm-dt-followup-banner.is-overdue {
     .crm-mobile-list {
         display: flex !important;
     }
+
+    /* Prevent iOS Safari zoom-on-focus in Post-Call & CRM modals */
+    .pc-input,
+    .pc-textarea,
+    .pc-datetime-input,
+    #crm-edit-modal input,
+    #crm-edit-modal textarea,
+    #crm-edit-modal select {
+        font-size: 16px !important;
+    }
+
+    /* Mobile Keyboard Viewport Lock for Modals: keeps typed textarea + Save button visible above iOS/Android keyboard */
+    body.modal-keyboard-open .modal-overlay {
+        top: var(--vv-top, 0px) !important;
+        height: var(--vv-height, 100dvh) !important;
+        bottom: auto !important;
+        justify-content: flex-end !important;
+        align-items: center !important;
+        padding-top: 6px !important;
+    }
+
+    body.modal-keyboard-open .crm-sheet-modal,
+    body.modal-keyboard-open .crm-edit-modal-box {
+        max-height: calc(var(--vv-height, 100dvh) - 10px) !important;
+    }
+
+    body.modal-keyboard-open .crm-sheet-header {
+        padding: 0.7rem 1rem !important;
+    }
+
+    body.modal-keyboard-open .crm-sheet-body {
+        padding: 0.75rem 1rem !important;
+    }
+
+    body.modal-keyboard-open .crm-sheet-footer {
+        padding: 0.65rem 1rem !important;
+    }
 }
 
 /* Native Bottom Sheet look on Phones <= 640px */
 @media (max-width: 640px) {
     #crm-detail-modal,
     #post-call-modal {
-        align-items: flex-end !important;
+        justify-content: flex-end !important;
+        align-items: stretch !important;
         padding: 0 !important;
     }
     .crm-sheet-modal {

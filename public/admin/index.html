@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=48">
+    <link rel="stylesheet" href="style.css?v=49">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -1011,7 +1011,17 @@
 
                         <!-- Locations with Live Meta Autocomplete & Interactive Radius Map -->
                         <div style="margin-bottom: 1.25rem;">
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Locations</label>
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
+                                <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                                    <label style="font-size: 0.8rem; font-weight: 600; margin: 0;">Locations</label>
+                                    <button type="button" id="location-scope-badge" onclick="toggleLocationScope()" title="Click to switch between Local Region priority and Worldwide search" style="font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; cursor: pointer;">
+                                        📍 Detecting region...
+                                    </button>
+                                </div>
+                                <button type="button" id="use-my-location-btn" onclick="useCurrentLocationForAd()" style="font-size: 0.73rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-primary); cursor: pointer;">
+                                    🎯 Pin Current Location
+                                </button>
+                            </div>
                             
                             <!-- Search Input with Auto-complete Dropdown -->
                             <div style="position: relative; margin-bottom: 8px;">
@@ -1240,7 +1250,7 @@
 
     <!-- CRM Add / Edit Lead Modal -->
     <div id="crm-edit-modal" class="modal-overlay" style="display: none; z-index: 100020;">
-        <div class="modal-content" style="max-width: 520px; width: 94%; max-height: 90vh; overflow-y: auto; text-align: left; align-items: stretch; padding: 1.35rem 1.5rem;">
+        <div class="modal-content crm-edit-modal-box" style="max-width: 520px; width: 94%; max-height: 90vh; overflow-y: auto; text-align: left; align-items: stretch; padding: 1.35rem 1.5rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 1rem;">
                 <h3 id="crm-modal-title" style="margin: 0; font-size: 1.08rem; color: var(--text-primary);">➕ Add New CRM Lead</h3>
                 <button type="button" onclick="closeCrmEditModal()" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-secondary);">✖</button>
@@ -1328,18 +1338,12 @@
                     </select>
                 </div>
             </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;" class="crm-modal-grid-2">
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Follow-Up Date (Optional)</label>
-                    <input type="date" id="crm-edit-followup-date" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+            <div style="width: 100%; margin-bottom: 0.75rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <label for="crm-edit-followup-datetime" style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">Follow-Up Date &amp; Time (Optional)</label>
+                    <button type="button" onclick="clearEditFollowupFields()" style="background: none; border: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Clear</button>
                 </div>
-                <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                        <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">Follow-Up Time</label>
-                        <button type="button" onclick="clearEditFollowupFields()" style="background: none; border: none; color: #ef4444; font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Clear</button>
-                    </div>
-                    <input type="time" id="crm-edit-followup-time" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
+                <input type="datetime-local" id="crm-edit-followup-datetime" class="pc-input pc-datetime-input">
             </div>
             <input type="hidden" id="crm-edit-call-status" value="NOT_CALLED">
             <div style="width: 100%; margin-bottom: 1rem;">
@@ -1499,16 +1503,15 @@
                         <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('3D')">In 3 Days</button>
                         <button type="button" class="pc-preset-btn" onclick="applyPostCallPreset('7D')">Next Week</button>
                     </div>
-                    <div class="pc-datetime-grid">
-                        <input type="date" id="pc-followup-date" class="pc-input">
-                        <input type="time" id="pc-followup-time" class="pc-input">
+                    <div class="pc-datetime-single">
+                        <input type="datetime-local" id="pc-followup-datetime" class="pc-input pc-datetime-input" aria-label="Follow-Up Date and Time">
                     </div>
                 </div>
 
                 <!-- Step 4: Customer Remarks (CRM Only) -->
                 <div class="crm-dt-section">
                     <div class="crm-dt-label">4. What did the customer say?</div>
-                    <textarea id="pc-notes" rows="3" class="pc-input" placeholder="e.g. Interested in 5 autos in Kochi, asked to call back Tuesday evening..."></textarea>
+                    <textarea id="pc-notes" rows="3" class="pc-input pc-textarea"></textarea>
                 </div>
 
                 <div class="pc-crm-only-hint">
@@ -2137,7 +2140,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=66"></script>
+    <script src="app.js?v=70"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

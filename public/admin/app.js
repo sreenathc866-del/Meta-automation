@@ -554,6 +554,24 @@ function formatLeadScoreBadge(lead) {
     return `<span class="status-badge ${meta.badgeClass}">${meta.isHigh ? '⭐ ' : ''}${meta.score} · ${meta.label}</span>`;
 }
 
+function isLeadDealWon(lead) {
+    return Boolean(lead && getLeadCrmStage(lead) === 'CONVERTED');
+}
+
+function formatDetailHeaderBadges(lead) {
+    if (!lead) return '';
+    const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
+    const calledHeaderBadge = callStatus === 'CALLED'
+        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+        : (callStatus === 'NOT_TAKEN'
+            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
+            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
+    const dealWonBadge = isLeadDealWon(lead)
+        ? `<span style="background: #059669; color: white; font-size: 0.75rem; font-weight: 800; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">🏆 DEAL WON</span>`
+        : '';
+    return `${dealWonBadge} ${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
+}
+
 function escapeHtmlSafe(str) {
     return String(str || '')
         .replace(/&/g, '&amp;')
@@ -668,13 +686,7 @@ async function fetchLeads(silent = false) {
                 }
                 const detailBadges = document.getElementById('detail-badges');
                 if (detailBadges) {
-                    const callStatus = activeLead.call_status || (activeLead.called === true ? 'CALLED' : 'NOT_CALLED');
-                    const calledHeaderBadge = callStatus === 'CALLED'
-                        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
-                        : (callStatus === 'NOT_TAKEN'
-                            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
-                            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
-                    detailBadges.innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(activeLead)}`;
+                    detailBadges.innerHTML = formatDetailHeaderBadges(activeLead);
                 }
             }
             refreshActiveConversation();
@@ -871,6 +883,10 @@ function renderLeads() {
                 ? `<span style="background: rgba(245, 158, 11, 0.16); color: #d97706; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">📵 Not Taken</span>`
                 : `<span style="background: rgba(239, 68, 68, 0.14); color: #dc2626; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">Not Called</span>`);
 
+        const dealWonBadgeHtml = isLeadDealWon(lead)
+            ? `<span style="background: rgba(16, 185, 129, 0.16); color: #047857; border: 1px solid rgba(16, 185, 129, 0.35); font-size: 0.66rem; font-weight: 800; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">🏆 Deal Won</span>`
+            : '';
+
         card.innerHTML = `
             <div class="wa-avatar" style="background: ${avatar.color};">${avatar.initials}</div>
             <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;">
@@ -886,7 +902,8 @@ function renderLeads() {
                     </div>
                     ${unreadBadgeHtml}
                 </div>
-                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px;">
+                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; margin-top: 1px;">
+                    ${dealWonBadgeHtml}
                     ${calledBadgeHtml}
                     ${formatLeadScoreBadge(lead)}
                 </div>
@@ -1078,12 +1095,7 @@ async function loadLeadDetail(lead) {
     }
     const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     const isLeadCalled = callStatus === 'CALLED';
-    const calledHeaderBadge = callStatus === 'CALLED'
-        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
-        : (callStatus === 'NOT_TAKEN'
-            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
-            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
-    document.getElementById('detail-badges').innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
+    document.getElementById('detail-badges').innerHTML = formatDetailHeaderBadges(lead);
     
     // Update menu text & icon for called status
     updateMenuCalledState(isLeadCalled);
@@ -2334,9 +2346,172 @@ let audienceCircle = null;
 let selectedLocationData = null; // Currently focused location on map
 let selectedLocations = []; // Multiple selected locations
 let locationSearchTimeout = null;
+let locationWorldwideMode = false;
+let userGeoContext = { country_code: '', country_name: '', region: '', city: '', lat: null, lon: null };
+
+function inferCountryFromTimezone() {
+    try {
+        const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone || '').toLowerCase();
+        if (tz.includes('kolkata') || tz.includes('calcutta') || tz.includes('india')) return 'IN';
+        if (tz.includes('dubai') || tz.includes('muscat')) return 'AE';
+        if (tz.includes('riyadh')) return 'SA';
+        if (tz.includes('doha')) return 'QA';
+        if (tz.includes('bahrain')) return 'BH';
+        if (tz.includes('kuwait')) return 'KW';
+        if (tz.includes('london')) return 'GB';
+        if (tz.includes('singapore')) return 'SG';
+        if (tz.startsWith('america/')) return 'US';
+    } catch (e) {}
+    return '';
+}
+
+function updateLocationScopeBadge() {
+    const badge = document.getElementById('location-scope-badge');
+    if (!badge) return;
+    if (locationWorldwideMode || !userGeoContext.country_code) {
+        badge.innerText = userGeoContext.country_code ? '🌐 Worldwide (Tap for Local)' : '🌐 Worldwide Search';
+        badge.style.background = '#f1f5f9';
+        badge.style.borderColor = '#cbd5e1';
+        badge.style.color = '#475569';
+        return;
+    }
+    const label = [userGeoContext.city || userGeoContext.region, userGeoContext.country_code].filter(Boolean).join(', ');
+    badge.innerText = `📍 Priority: ${label}`;
+    badge.style.background = '#eff6ff';
+    badge.style.borderColor = '#bfdbfe';
+    badge.style.color = '#1d4ed8';
+}
+
+function toggleLocationScope() {
+    locationWorldwideMode = !locationWorldwideMode;
+    updateLocationScopeBadge();
+    const input = document.getElementById('camp-location-search');
+    if (input && input.value.trim().length >= 2) {
+        handleLocationInput(input.value);
+    }
+}
+
+async function detectUserGeoContext(forceRefresh = false) {
+    if (!forceRefresh && userGeoContext.country_code && userGeoContext.region) {
+        updateLocationScopeBadge();
+        return userGeoContext;
+    }
+    if (!userGeoContext.country_code) {
+        const tzCountry = inferCountryFromTimezone();
+        if (tzCountry) userGeoContext.country_code = tzCountry;
+    }
+    updateLocationScopeBadge();
+
+    try {
+        const res = await fetch('/api/ads/my-location');
+        const data = await res.json();
+        if (data && data.country_code) {
+            userGeoContext = {
+                country_code: String(data.country_code || userGeoContext.country_code || '').toUpperCase(),
+                country_name: data.country_name || '',
+                region: data.region || '',
+                city: data.city || '',
+                lat: data.lat || userGeoContext.lat || null,
+                lon: data.lon || userGeoContext.lon || null
+            };
+        }
+    } catch (e) {}
+
+    // If browser geolocation permission was already granted earlier, refine silently without prompting
+    try {
+        if (navigator.permissions && navigator.geolocation) {
+            const perm = await navigator.permissions.query({ name: 'geolocation' });
+            if (perm.state === 'granted') {
+                navigator.geolocation.getCurrentPosition(async (pos) => {
+                    try {
+                        const lat = pos.coords.latitude;
+                        const lon = pos.coords.longitude;
+                        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`);
+                        const g = await r.json();
+                        const addr = g.address || {};
+                        userGeoContext = {
+                            country_code: String(addr.country_code || userGeoContext.country_code || '').toUpperCase(),
+                            country_name: addr.country || userGeoContext.country_name || '',
+                            region: addr.state || userGeoContext.region || '',
+                            city: addr.suburb || addr.neighbourhood || addr.city || addr.town || addr.village || userGeoContext.city || '',
+                            lat,
+                            lon
+                        };
+                        updateLocationScopeBadge();
+                    } catch (err) {}
+                }, () => {}, { maximumAge: 600000, timeout: 4000 });
+            }
+        }
+    } catch (e) {}
+
+    updateLocationScopeBadge();
+    return userGeoContext;
+}
+
+async function useCurrentLocationForAd() {
+    const btn = document.getElementById('use-my-location-btn');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'Detecting...';
+    }
+    try {
+        if (navigator.geolocation) {
+            const pos = await new Promise((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 8000 });
+            });
+            const lat = pos.coords.latitude;
+            const lon = pos.coords.longitude;
+            const revRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`);
+            const revData = await revRes.json();
+            const addr = revData.address || {};
+            const area = addr.suburb || addr.neighbourhood || addr.city_district || addr.city || addr.town || addr.village || addr.county || 'Current Location';
+            const state = addr.state || '';
+            const country = addr.country || '';
+            const cc = String(addr.country_code || '').toUpperCase();
+
+            userGeoContext = {
+                country_code: cc || userGeoContext.country_code,
+                country_name: country,
+                region: state,
+                city: area,
+                lat,
+                lon
+            };
+            locationWorldwideMode = false;
+            updateLocationScopeBadge();
+
+            const fullLabel = [area, state, country].filter(Boolean).join(', ');
+            await selectLocation(fullLabel, { country_code: cc, region: state, lat, lon });
+            return;
+        }
+        throw new Error('Geolocation unsupported');
+    } catch (err) {
+        // Fallback to IP-detected city/region
+        await detectUserGeoContext(true);
+        const fallbackLabel = [userGeoContext.city || userGeoContext.region, userGeoContext.region !== userGeoContext.city ? userGeoContext.region : '', userGeoContext.country_name]
+            .filter(Boolean)
+            .join(', ');
+        if (fallbackLabel) {
+            await selectLocation(fallbackLabel, {
+                country_code: userGeoContext.country_code,
+                region: userGeoContext.region,
+                lat: userGeoContext.lat,
+                lon: userGeoContext.lon
+            });
+        } else {
+            alert('Could not detect your current location automatically. Please type your city or neighborhood above.');
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = '🎯 Pin Current Location';
+        }
+    }
+}
 
 function openNewCampaignModal() {
     document.getElementById('campaign-modal').style.display = 'flex';
+    detectUserGeoContext();
     
     // Set default start date and time if empty
     const startDateInput = document.getElementById('camp-start-date');
@@ -2493,18 +2668,32 @@ async function handleLocationInput(query) {
 
     locationSearchTimeout = setTimeout(async () => {
         try {
-            const res = await fetch(`/api/ads/targeting/search?type=adgeolocation&q=${encodeURIComponent(query.trim())}`);
+            if (!userGeoContext.country_code) {
+                await detectUserGeoContext();
+            }
+            const params = new URLSearchParams({
+                type: 'adgeolocation',
+                q: query.trim()
+            });
+            if (locationWorldwideMode) {
+                params.set('country_code', 'ALL');
+            } else if (userGeoContext.country_code) {
+                params.set('country_code', userGeoContext.country_code);
+                if (userGeoContext.region) params.set('region', userGeoContext.region);
+            }
+
+            const res = await fetch(`/api/ads/targeting/search?${params.toString()}`);
             const data = await res.json();
             const suggestions = data.data || [];
 
             if (suggestions.length === 0) {
-                dropdown.innerHTML = `<div style="padding: 12px 16px; font-size: 0.9rem; color: #64748b; background: #ffffff;">No locations found matching "<strong>${query}</strong>"</div>`;
+                dropdown.innerHTML = `<div style="padding: 12px 16px; font-size: 0.9rem; color: #64748b; background: #ffffff;">No locations found matching "<strong>${escapeHtmlSafe(query)}</strong>"</div>`;
                 dropdown.style.display = 'block';
                 return;
             }
 
             dropdown.innerHTML = '';
-            suggestions.slice(0, 10).forEach(loc => {
+            suggestions.slice(0, 12).forEach(loc => {
                 const item = document.createElement('div');
                 item.style.padding = '10px 16px';
                 item.style.cursor = 'pointer';
@@ -2526,13 +2715,22 @@ async function handleLocationInput(query) {
                 const countryStr = loc.country_name ? `, ${loc.country_name}` : '';
                 const fullName = `${loc.name}${regionStr}${countryStr}`;
                 const typeLabel = loc.type ? loc.type.toUpperCase() : 'LOCATION';
+                const isLocalMatch = userGeoContext.country_code &&
+                    String(loc.country_code || '').toUpperCase() === userGeoContext.country_code &&
+                    (!userGeoContext.region || String(loc.region || '').toLowerCase().includes(userGeoContext.region.toLowerCase()));
+                const nearBadge = isLocalMatch
+                    ? `<span style="font-size: 0.65rem; background: #dcfce7; color: #15803d; padding: 2px 6px; border-radius: 4px; font-weight: 700;">NEAR YOU</span>`
+                    : '';
 
                 item.innerHTML = `
                     <div style="text-align: left;">
-                        <div style="font-weight: 700; font-size: 0.92rem; color: #0f172a;">${loc.name}</div>
-                        <div style="font-size: 0.78rem; color: #475569; margin-top: 2px;">${loc.region || ''} ${countryStr}</div>
+                        <div style="font-weight: 700; font-size: 0.92rem; color: #0f172a; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <span>${escapeHtmlSafe(loc.name)}</span>
+                            ${nearBadge}
+                        </div>
+                        <div style="font-size: 0.78rem; color: #475569; margin-top: 2px;">${escapeHtmlSafe([loc.region, loc.country_name].filter(Boolean).join(', '))}</div>
                     </div>
-                    <span style="font-size: 0.7rem; background: #e0e7ff; color: #3730a3; padding: 3px 8px; border-radius: 4px; font-weight: 700; letter-spacing: 0.5px;">${typeLabel}</span>
+                    <span style="font-size: 0.7rem; background: #e0e7ff; color: #3730a3; padding: 3px 8px; border-radius: 4px; font-weight: 700; letter-spacing: 0.5px;">${escapeHtmlSafe(typeLabel)}</span>
                 `;
 
                 item.onclick = () => selectLocation(fullName, loc);
@@ -2547,17 +2745,22 @@ async function handleLocationInput(query) {
 }
 
 // Select location from dropdown & automatically Geocode + render Map
-async function selectLocation(fullName, locObj) {
+async function selectLocation(fullName, locObj = {}) {
     const dropdown = document.getElementById('location-suggestions-dropdown');
-    dropdown.style.display = 'none';
-    document.getElementById('camp-location-search').value = '';
+    if (dropdown) dropdown.style.display = 'none';
+    const searchInput = document.getElementById('camp-location-search');
+    if (searchInput) searchInput.value = '';
     
     const radius = parseInt(document.getElementById('camp-radius-slider')?.value || 40, 10);
+    const hasExplicitCoords = Number.isFinite(Number(locObj?.lat)) && Number.isFinite(Number(locObj?.lon));
     const newLoc = {
         name: fullName,
-        lat: 10.0,
-        lon: 76.0,
-        radiusKm: radius
+        lat: hasExplicitCoords ? Number(locObj.lat) : (Number(userGeoContext.lat) || 10.0),
+        lon: hasExplicitCoords ? Number(locObj.lon) : (Number(userGeoContext.lon) || 76.0),
+        radiusKm: radius,
+        country_code: locObj?.country_code || '',
+        region: locObj?.region || '',
+        metaKey: locObj?.key || null
     };
 
     if (!selectedLocations.some(l => l.name === fullName)) {
@@ -2568,16 +2771,20 @@ async function selectLocation(fullName, locObj) {
     renderLocationChips();
     document.getElementById('no-location-msg').style.display = 'none';
 
-    // Geocode coordinates via OpenStreetMap Nominatim for exact map pin
-    try {
-        const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(fullName)}&format=json&limit=1`);
-        const geoData = await geoRes.json();
-        if (geoData && geoData.length > 0) {
-            selectedLocationData.lat = parseFloat(geoData[0].lat);
-            selectedLocationData.lon = parseFloat(geoData[0].lon);
+    // Geocode coordinates via OpenStreetMap Nominatim (constrained to country_code when known)
+    if (!hasExplicitCoords) {
+        try {
+            const cc = String(locObj?.country_code || '').toLowerCase();
+            const ccParam = cc ? `&countrycodes=${encodeURIComponent(cc)}` : '';
+            const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(fullName)}&format=json&limit=1${ccParam}`);
+            const geoData = await geoRes.json();
+            if (geoData && geoData.length > 0) {
+                selectedLocationData.lat = parseFloat(geoData[0].lat);
+                selectedLocationData.lon = parseFloat(geoData[0].lon);
+            }
+        } catch (e) {
+            console.warn('Geocoding notice:', e.message);
         }
-    } catch (e) {
-        console.warn('Geocoding notice:', e.message);
     }
 
     initAudienceMap();
@@ -4136,6 +4343,8 @@ window.focusLocationOnMap = focusLocationOnMap;
 window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
 window.removeSelectedInterest = removeSelectedInterest;
+window.toggleLocationScope = toggleLocationScope;
+window.useCurrentLocationForAd = useCurrentLocationForAd;
 async function setLeadCallStatus(status) {
     const dropdown = document.getElementById('chat-menu-dropdown');
     if (dropdown) dropdown.style.display = 'none';
@@ -4844,14 +5053,23 @@ async function changeAdminPin() {
 
 // ============================================
 // Native iPhone / Mobile Keyboard Viewport Fix (Like Native WhatsApp)
-// Keeps contact header + latest chat messages visible cleanly above the iOS keyboard
+// Keeps contact header + chat messages AND modal inputs/Save button visible cleanly above keyboard
 // ============================================
 (function initIosKeyboardViewportFix() {
     let baselineHeight = window.innerHeight;
 
+    function isAnyModalOpen() {
+        const overlays = document.querySelectorAll('.modal-overlay');
+        for (const el of overlays) {
+            if (window.getComputedStyle(el).display !== 'none') return true;
+        }
+        return false;
+    }
+
     function syncMobileKeyboardViewport() {
         if (window.innerWidth > 768) {
             document.body.classList.remove('ios-keyboard-open');
+            document.body.classList.remove('modal-keyboard-open');
             return;
         }
         const vv = window.visualViewport;
@@ -4860,15 +5078,21 @@ async function changeAdminPin() {
         if (vv.height > baselineHeight) baselineHeight = vv.height;
         const heightDiff = Math.max(window.innerHeight, baselineHeight) - vv.height;
         const isChatOpen = document.body.classList.contains('in-chat-view');
-        const activeTag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+        const activeEl = document.activeElement;
+        const activeTag = (activeEl && activeEl.tagName) ? activeEl.tagName.toUpperCase() : '';
         const isInputFocused = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
-        const kbOpen = isChatOpen && (heightDiff > 110 || (isInputFocused && heightDiff > 60));
+        const isModalInputFocused = isInputFocused && Boolean(activeEl && activeEl.closest('.modal-overlay'));
+        const kbActuallyOpen = heightDiff > 110 || (isInputFocused && heightDiff > 60);
+
+        const chatKbOpen = isChatOpen && !isAnyModalOpen() && kbActuallyOpen;
+        const modalKbOpen = (isModalInputFocused || (isAnyModalOpen() && kbActuallyOpen));
 
         document.documentElement.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
         document.documentElement.style.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
-        document.body.classList.toggle('ios-keyboard-open', kbOpen);
+        document.body.classList.toggle('ios-keyboard-open', chatKbOpen);
+        document.body.classList.toggle('modal-keyboard-open', modalKbOpen);
 
-        if (kbOpen) {
+        if (chatKbOpen) {
             window.scrollTo(0, 0);
             const chatWin = document.getElementById('chat-window');
             if (chatWin) {
@@ -4876,6 +5100,12 @@ async function changeAdminPin() {
                     chatWin.scrollTop = chatWin.scrollHeight;
                 });
             }
+        }
+        if (modalKbOpen && activeEl && typeof activeEl.scrollIntoView === 'function') {
+            window.scrollTo(0, 0);
+            requestAnimationFrame(() => {
+                activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            });
         }
     }
 
@@ -4890,25 +5120,48 @@ async function changeAdminPin() {
         }, 300);
     });
 
-    function bindReplyFocus() {
+    function bindMobileInputFocusHelpers() {
         const replyInput = document.getElementById('admin-reply-input');
-        if (!replyInput) return;
-        replyInput.addEventListener('focus', () => {
-            setTimeout(syncMobileKeyboardViewport, 120);
-            setTimeout(syncMobileKeyboardViewport, 350);
+        if (replyInput) {
+            replyInput.addEventListener('focus', () => {
+                setTimeout(syncMobileKeyboardViewport, 120);
+                setTimeout(syncMobileKeyboardViewport, 350);
+            });
+            replyInput.addEventListener('blur', () => {
+                setTimeout(() => {
+                    document.body.classList.remove('ios-keyboard-open');
+                    window.scrollTo(0, 0);
+                }, 120);
+            });
+        }
+
+        // Keep Post-Call & Edit CRM textareas/inputs visible right above mobile keyboard
+        document.addEventListener('focusin', (e) => {
+            const target = e.target;
+            if (!target || !target.closest('.modal-overlay')) return;
+            const tag = (target.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA') {
+                setTimeout(syncMobileKeyboardViewport, 100);
+                setTimeout(syncMobileKeyboardViewport, 320);
+            }
         });
-        replyInput.addEventListener('blur', () => {
+        document.addEventListener('focusout', (e) => {
+            const target = e.target;
+            if (!target || !target.closest('.modal-overlay')) return;
             setTimeout(() => {
-                document.body.classList.remove('ios-keyboard-open');
-                window.scrollTo(0, 0);
-            }, 120);
+                const nowActive = document.activeElement;
+                if (!nowActive || !nowActive.closest('.modal-overlay') || !['INPUT', 'TEXTAREA'].includes((nowActive.tagName || '').toUpperCase())) {
+                    document.body.classList.remove('modal-keyboard-open');
+                    window.scrollTo(0, 0);
+                }
+            }, 140);
         });
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', bindReplyFocus);
+        document.addEventListener('DOMContentLoaded', bindMobileInputFocusHelpers);
     } else {
-        bindReplyFocus();
+        bindMobileInputFocusHelpers();
     }
 })();
 
@@ -5542,13 +5795,22 @@ function formatLocalTimeInput(d) {
     return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
 }
 
-function combineDateTimeToIso(dateStr, timeStr) {
-    const d = String(dateStr || '').trim();
-    if (!d) return null;
-    const t = String(timeStr || '').trim() || '10:00';
-    const combined = new Date(`${d}T${t}:00`);
-    if (Number.isNaN(combined.getTime())) return null;
-    return combined.toISOString();
+function formatLocalDateTimeInput(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${formatLocalDateInput(dt)}T${formatLocalTimeInput(dt)}`;
+}
+
+function parseLocalDateTimeToIso(val) {
+    const clean = String(val || '').trim();
+    if (!clean) return null;
+    const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+    if (match) {
+        const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), 0, 0);
+        return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+    }
+    const fallback = new Date(clean);
+    return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
 }
 
 function getFollowupInfo(lead) {
@@ -5561,12 +5823,15 @@ function getFollowupInfo(lead) {
     const now = new Date();
     const todayKey = formatLocalDateInput(now);
     const dtKey = formatLocalDateInput(dt);
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayKey = formatLocalDateInput(yesterday);
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     const tomorrowKey = formatLocalDateInput(tomorrow);
 
     const timeStr = dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     const shortDate = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const isToday = dtKey === todayKey;
+    const isYesterday = dtKey === yesterdayKey;
     const isTomorrow = dtKey === tomorrowKey;
     const isPastDay = dtKey < todayKey;
     const isOverdue = dt.getTime() < now.getTime();
@@ -5574,12 +5839,16 @@ function getFollowupInfo(lead) {
     let pillText = '';
     let shortLabel = '';
     let compactLabel = '';
-    if (isPastDay) {
-        pillText = `Overdue · ${shortDate}, ${timeStr}`;
-        shortLabel = `Overdue ${shortDate} ${timeStr}`;
-        compactLabel = `Overdue`;
+    if (isYesterday) {
+        pillText = `Yesterday's Follow-Up · ${timeStr}`;
+        shortLabel = `Yesterday ${timeStr}`;
+        compactLabel = `Yesterday`;
+    } else if (isPastDay) {
+        pillText = `Follow-Up of ${shortDate} · ${timeStr}`;
+        shortLabel = `Missed ${shortDate} ${timeStr}`;
+        compactLabel = `Missed ${shortDate}`;
     } else if (isToday) {
-        pillText = isOverdue ? `Overdue · ${timeStr}` : `Call at ${timeStr}`;
+        pillText = isOverdue ? `Today (Overdue) · ${timeStr}` : `Call at ${timeStr}`;
         shortLabel = `Today ${timeStr}`;
         compactLabel = timeStr;
     } else if (isTomorrow) {
@@ -5595,6 +5864,7 @@ function getFollowupInfo(lead) {
     return {
         dateObj: dt,
         isToday,
+        isYesterday,
         isPastDay,
         isDueTodayOrOverdue: isToday || isPastDay,
         isOverdue,
@@ -5619,45 +5889,41 @@ function renderTodaysFollowups(leads) {
     if (!box || !cardsEl) return;
 
     const dueItems = [];
-    const upcomingItems = [];
 
     (leads || []).forEach((lead) => {
         const info = getFollowupInfo(lead);
         if (!info) return;
-        if (info.isDueTodayOrOverdue) dueItems.push({ lead, info });
-        else upcomingItems.push({ lead, info });
+        // Show ONLY follow-ups due TODAY or missed from YESTERDAY / earlier past dates
+        // Future dates stay cleanly on the lead row badge until that date arrives
+        if (info.isDueTodayOrOverdue) {
+            dueItems.push({ lead, info });
+        }
     });
 
     dueItems.sort((a, b) => a.info.dateObj - b.info.dateObj);
-    upcomingItems.sort((a, b) => a.info.dateObj - b.info.dateObj);
 
-    if (dueItems.length === 0 && upcomingItems.length === 0) {
+    if (dueItems.length === 0) {
         box.style.display = 'none';
         return;
     }
 
     box.style.display = 'flex';
-    const showingList = dueItems.length > 0
-        ? (crmShowUpcomingFollowups ? [...dueItems, ...upcomingItems] : dueItems)
-        : upcomingItems;
+    const showingList = dueItems;
+    const missedCount = dueItems.filter(x => x.info.isPastDay).length;
+    const todayCount = dueItems.filter(x => x.info.isToday).length;
 
-    if (countEl) countEl.innerText = dueItems.length > 0 ? dueItems.length : upcomingItems.length;
+    if (countEl) countEl.innerText = dueItems.length;
     if (subEl) {
-        if (dueItems.length > 0) {
-            subEl.innerText = upcomingItems.length > 0
-                ? `Across all segments · ${upcomingItems.length} more upcoming`
-                : 'Across all segments';
+        if (missedCount > 0 && todayCount > 0) {
+            subEl.innerText = `${todayCount} for today · ${missedCount} missed from earlier date`;
+        } else if (missedCount > 0) {
+            subEl.innerText = `${missedCount} missed follow-up${missedCount === 1 ? '' : 's'} (call or mark Done)`;
         } else {
-            subEl.innerText = `No calls due today · Showing ${upcomingItems.length} upcoming follow-up${upcomingItems.length === 1 ? '' : 's'}`;
+            subEl.innerText = 'Across all segments';
         }
     }
     if (toggleBtn) {
-        if (dueItems.length > 0 && upcomingItems.length > 0) {
-            toggleBtn.style.display = 'inline-flex';
-            toggleBtn.innerText = crmShowUpcomingFollowups ? 'Today Only' : `Show Upcoming (+${upcomingItems.length})`;
-        } else {
-            toggleBtn.style.display = 'none';
-        }
+        toggleBtn.style.display = 'none';
     }
 
     const brandLabel = escapeHtmlSafe(typeof appBrandName === 'string' && appBrandName ? appBrandName : 'Street Talks');
@@ -5954,18 +6220,12 @@ function openPostCallModal(leadId, options = {}) {
     selectPostCallOutcome(defaultOutcome);
     selectPostCallStage(defaultStage);
 
-    // Pre-fill existing active follow-up date & time if present
-    const fuDateEl = document.getElementById('pc-followup-date');
-    const fuTimeEl = document.getElementById('pc-followup-time');
-    if (lead.followup_at && !lead.followup_done) {
-        const dt = new Date(lead.followup_at);
-        if (!Number.isNaN(dt.getTime())) {
-            if (fuDateEl) fuDateEl.value = formatLocalDateInput(dt);
-            if (fuTimeEl) fuTimeEl.value = formatLocalTimeInput(dt);
-        }
-    } else {
-        if (fuDateEl) fuDateEl.value = '';
-        if (fuTimeEl) fuTimeEl.value = '';
+    // Pre-fill existing active follow-up date & time if present (single unified datetime-local input)
+    const fuDtEl = document.getElementById('pc-followup-datetime');
+    if (fuDtEl) {
+        fuDtEl.value = (lead.followup_at && !lead.followup_done)
+            ? formatLocalDateTimeInput(lead.followup_at)
+            : '';
     }
 
     const notesEl = document.getElementById('pc-notes');
@@ -5979,6 +6239,7 @@ function openPostCallModal(leadId, options = {}) {
 function closePostCallModal() {
     const modal = document.getElementById('post-call-modal');
     if (modal) modal.style.display = 'none';
+    document.body.classList.remove('modal-keyboard-open');
     showPostCallError('');
 }
 
@@ -6044,17 +6305,13 @@ function applyPostCallPreset(preset) {
         target.setDate(target.getDate() + 7);
         target.setHours(10, 0, 0, 0);
     }
-    const fuDateEl = document.getElementById('pc-followup-date');
-    const fuTimeEl = document.getElementById('pc-followup-time');
-    if (fuDateEl) fuDateEl.value = formatLocalDateInput(target);
-    if (fuTimeEl) fuTimeEl.value = formatLocalTimeInput(target);
+    const fuDtEl = document.getElementById('pc-followup-datetime');
+    if (fuDtEl) fuDtEl.value = formatLocalDateTimeInput(target);
 }
 
 function clearPostCallFollowup() {
-    const fuDateEl = document.getElementById('pc-followup-date');
-    const fuTimeEl = document.getElementById('pc-followup-time');
-    if (fuDateEl) fuDateEl.value = '';
-    if (fuTimeEl) fuTimeEl.value = '';
+    const fuDtEl = document.getElementById('pc-followup-datetime');
+    if (fuDtEl) fuDtEl.value = '';
 }
 
 async function savePostCallUpdate() {
@@ -6066,14 +6323,13 @@ async function savePostCallUpdate() {
     const finalCallStatus = pcSelectedOutcome === 'NOT_TAKEN' ? 'NOT_TAKEN' : 'CALLED';
     const isClosed = ['CONVERTED', 'NOT_INTERESTED'].includes(finalStage);
 
-    const fuDate = document.getElementById('pc-followup-date')?.value || '';
-    const fuTime = document.getElementById('pc-followup-time')?.value || '';
-    if (finalStage === 'FOLLOW_UP' && !fuDate) {
-        showPostCallError('Please select a Follow-Up Date (or tap a quick preset above).');
+    const fuDtVal = document.getElementById('pc-followup-datetime')?.value || '';
+    if (finalStage === 'FOLLOW_UP' && !fuDtVal) {
+        showPostCallError('Please select a Follow-Up Date & Time (or tap a quick preset above).');
         return;
     }
 
-    const followupIso = (!isClosed && fuDate) ? combineDateTimeToIso(fuDate, fuTime) : null;
+    const followupIso = (!isClosed && fuDtVal) ? parseLocalDateTimeToIso(fuDtVal) : null;
     const notes = (document.getElementById('pc-notes')?.value || '').trim();
 
     const saveBtn = document.getElementById('pc-save-btn');
@@ -6112,17 +6368,12 @@ async function savePostCallUpdate() {
             allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
         }
 
-        // Keep WhatsApp Chat view clean: update ONLY its simple Called / Not Taken header badge
+        // Keep WhatsApp Chat view clean: update ONLY its simple Called / Not Taken + Deal Won header badge
         if (currentLeadId === leadId && data.lead) {
             const callStatus = data.lead.call_status || (data.lead.called ? 'CALLED' : 'NOT_CALLED');
             const detailBadges = document.getElementById('detail-badges');
             if (detailBadges) {
-                const calledHeaderBadge = callStatus === 'CALLED'
-                    ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
-                    : (callStatus === 'NOT_TAKEN'
-                        ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
-                        : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
-                detailBadges.innerHTML = `${calledHeaderBadge} ${formatLeadScoreBadge(data.lead)}`;
+                detailBadges.innerHTML = formatDetailHeaderBadges(data.lead);
             }
             if (typeof updateMenuCalledState === 'function') {
                 updateMenuCalledState(callStatus === 'CALLED');
@@ -6144,10 +6395,8 @@ async function savePostCallUpdate() {
 }
 
 function clearEditFollowupFields() {
-    const dEl = document.getElementById('crm-edit-followup-date');
-    const tEl = document.getElementById('crm-edit-followup-time');
-    if (dEl) dEl.value = '';
-    if (tEl) tEl.value = '';
+    const dtEl = document.getElementById('crm-edit-followup-datetime');
+    if (dtEl) dtEl.value = '';
 }
 
 function openChatFromCrm(leadId) {
@@ -6300,18 +6549,11 @@ function openCrmEditModal(leadId) {
     if (stageSel) {
         stageSel.value = getLeadCrmStage(lead);
     }
-    const editFuDate = document.getElementById('crm-edit-followup-date');
-    const editFuTime = document.getElementById('crm-edit-followup-time');
-    if (lead.followup_at && !lead.followup_done) {
-        const dt = new Date(lead.followup_at);
-        if (!Number.isNaN(dt.getTime())) {
-            if (editFuDate) editFuDate.value = formatLocalDateInput(dt);
-            if (editFuTime) editFuTime.value = formatLocalTimeInput(dt);
-        } else {
-            clearEditFollowupFields();
-        }
-    } else {
-        clearEditFollowupFields();
+    const editFuDt = document.getElementById('crm-edit-followup-datetime');
+    if (editFuDt) {
+        editFuDt.value = (lead.followup_at && !lead.followup_done)
+            ? formatLocalDateTimeInput(lead.followup_at)
+            : '';
     }
     const callHidden = document.getElementById('crm-edit-call-status');
     if (callHidden) {
@@ -6326,6 +6568,7 @@ function openCrmEditModal(leadId) {
 function closeCrmEditModal() {
     const modal = document.getElementById('crm-edit-modal');
     if (modal) modal.style.display = 'none';
+    document.body.classList.remove('modal-keyboard-open');
     showCrmModalError('');
 }
 
@@ -6378,9 +6621,8 @@ async function saveCrmLeadEdit() {
     }
     try {
         const selectedStage = document.getElementById('crm-edit-stage')?.value || 'NEW_LEAD';
-        const editFuDate = document.getElementById('crm-edit-followup-date')?.value || '';
-        const editFuTime = document.getElementById('crm-edit-followup-time')?.value || '';
-        const editFollowupIso = editFuDate ? combineDateTimeToIso(editFuDate, editFuTime) : null;
+        const editFuDtVal = document.getElementById('crm-edit-followup-datetime')?.value || '';
+        const editFollowupIso = editFuDtVal ? parseLocalDateTimeToIso(editFuDtVal) : null;
         const payload = {
             customer_name: customerName,
             lead_score: Number(document.getElementById('crm-edit-score').value),
