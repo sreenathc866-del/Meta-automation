@@ -5,6 +5,7 @@
  * Dynamically reads credentials & API version from .env on every call.
  */
 const axios = require('axios');
+const FormData = require('form-data');
 const envManager = require('../config/env-manager');
 
 const META_ADS_ENV_KEYS = [
@@ -245,6 +246,39 @@ async function uploadAdImage(adAccountId, imageBase64, filename = 'ad-creative.j
 }
 
 /**
+ * Upload an ad video (.mp4 / .mov) to the Ad Account's video library.
+ */
+async function uploadAdVideo(adAccountId, videoBuffer, filename = 'ad-video.mp4', mimeType = 'video/mp4') {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
+
+  const form = new FormData();
+  form.append('title', filename);
+  form.append('source', videoBuffer, {
+    filename: filename,
+    contentType: mimeType || 'video/mp4'
+  });
+
+  const response = await axios.post(
+    `${getGraphBaseUrl()}/${cleanAccountId}/advideos`,
+    form,
+    {
+      params: { access_token: token },
+      headers: {
+        ...form.getHeaders()
+      },
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity,
+      timeout: 120000
+    }
+  );
+
+  return response.data; // { id: '<video_id>' }
+}
+
+/**
  * Create a Campaign
  */
 async function createCampaign(adAccountId, { name, objective, status = 'PAUSED', dailyBudget }) {
@@ -322,14 +356,18 @@ async function createAdSet(adAccountId, {
 }
 
 /**
- * Create an Ad Creative
+ * Create an Ad Creative (supports both Image `link_data` and Video `video_data`)
  */
 async function createAdCreative(adAccountId, {
   name,
   pageId,
   instagramActorId,
+  mediaType = 'IMAGE',
   imageHash,
   imageUrl,
+  videoId,
+  thumbnailHash,
+  thumbnailUrl,
   headline,
   primaryText,
   description,
@@ -344,37 +382,72 @@ async function createAdCreative(adAccountId, {
   if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
   const graphBaseUrl = getGraphBaseUrl();
 
-  const linkData = {
-    message: primaryText,
-    name: headline,
-    description: description,
-    call_to_action: {
-      type: callToActionType
-    }
-  };
-
-  if (imageHash) {
-    linkData.image_hash = imageHash;
-  } else if (imageUrl) {
-    linkData.picture = imageUrl;
-  }
-
-  // Handle destination specifics
+  let destLink = '';
   if (callToActionType === 'WHATSAPP_MESSAGE') {
     const cleanDigits = (whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', '')).replace(/[^0-9]/g, '');
-    linkData.link = `https://wa.me/${cleanDigits}`;
-  } else if (leadGenFormId) {
-    linkData.lead_gen_form_id = leadGenFormId;
+    destLink = `https://wa.me/${cleanDigits}`;
   } else {
-    linkData.link = websiteUrl || envManager.getEnv('COMPANY_WEBSITE_URL', '');
+    destLink = websiteUrl || envManager.getEnv('COMPANY_WEBSITE_URL', '');
+  }
+
+  const isVideoCreative = String(mediaType || '').toUpperCase() === 'VIDEO' || Boolean(videoId);
+  let objectStorySpec;
+
+  if (isVideoCreative) {
+    if (!videoId) throw new Error('Meta Video ID is required to publish a Video Ad.');
+    const videoData = {
+      video_id: String(videoId),
+      message: primaryText || '',
+      title: headline || '',
+      call_to_action: {
+        type: callToActionType,
+        value: {
+          link: destLink
+        }
+      }
+    };
+    const finalThumbHash = thumbnailHash || imageHash;
+    const finalThumbUrl = thumbnailUrl || imageUrl;
+    if (finalThumbHash) {
+      videoData.image_hash = finalThumbHash;
+    } else if (finalThumbUrl) {
+      videoData.image_url = finalThumbUrl;
+    }
+    objectStorySpec = {
+      page_id: pageId,
+      video_data: videoData
+    };
+  } else {
+    const linkData = {
+      message: primaryText,
+      name: headline,
+      description: description,
+      call_to_action: {
+        type: callToActionType
+      }
+    };
+
+    if (imageHash) {
+      linkData.image_hash = imageHash;
+    } else if (imageUrl) {
+      linkData.picture = imageUrl;
+    }
+
+    if (callToActionType !== 'WHATSAPP_MESSAGE' && leadGenFormId) {
+      linkData.lead_gen_form_id = leadGenFormId;
+    } else {
+      linkData.link = destLink;
+    }
+
+    objectStorySpec = {
+      page_id: pageId,
+      link_data: linkData
+    };
   }
 
   const payload = {
     name: name,
-    object_story_spec: {
-      page_id: pageId,
-      link_data: linkData
-    }
+    object_story_spec: objectStorySpec
   };
 
   let response;
@@ -663,6 +736,7 @@ module.exports = {
   getPagesAndInstagramAccounts,
   searchTargeting,
   uploadAdImage,
+  uploadAdVideo,
   createCampaign,
   createAdSet,
   createAdCreative,

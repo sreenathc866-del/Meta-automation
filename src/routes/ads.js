@@ -253,6 +253,64 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
 });
 
 /**
+ * 4b. Upload Ad Creative Video (.mp4 / .mov)
+ */
+router.post('/upload-video', upload.single('video'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'No video file provided' });
+    const { adAccountId } = req.body;
+
+    // 1. Save locally to public/uploads/ad_creatives for instant preview
+    const uploadsDir = path.join(process.cwd(), 'public', 'uploads', 'ad_creatives');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const localFilename = `ad-video-${Date.now()}-${sanitizedName}`;
+    const localFilePath = path.join(uploadsDir, localFilename);
+    fs.writeFileSync(localFilePath, file.buffer);
+
+    let publicUrl = `/uploads/ad_creatives/${localFilename}`;
+
+    // 2. Try saving to Firebase Storage if bucket is configured
+    try {
+      const fbFilename = `ad_creatives/${localFilename}`;
+      const fileUpload = bucket.file(fbFilename);
+      await fileUpload.save(file.buffer, {
+        contentType: file.mimetype || 'video/mp4',
+        public: true
+      });
+      await fileUpload.makePublic();
+      publicUrl = `https://storage.googleapis.com/${bucket.name}/${fbFilename}`;
+    } catch (e) {
+      // Keep local publicUrl as fallback
+    }
+
+    // 3. Upload video to Meta Ad Account (/advideos)
+    let metaVideoId = null;
+    const targetAdAccount = adAccountId || metaAdsService.getConfiguredAdAccountId();
+    if (targetAdAccount && metaAdsService.isMetaAdsConfigured()) {
+      try {
+        const metaRes = await metaAdsService.uploadAdVideo(targetAdAccount, file.buffer, file.originalname, file.mimetype);
+        metaVideoId = metaRes?.id || null;
+      } catch (metaErr) {
+        console.warn('[Meta Ads] Video upload to Meta warning:', metaErr.response?.data?.error?.message || metaErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      publicUrl,
+      videoId: metaVideoId
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * 5. Campaign Drafts (List, Create, Update)
  */
 router.get('/campaigns', async (req, res) => {
@@ -483,13 +541,28 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       endTime: c.endTime || undefined
     });
 
-    // Step 3: Create Meta Ad Creative
+    // Step 3: Create Meta Ad Creative (Image or Video)
+    const isVideoDraft = String(c.mediaType || '').toUpperCase() === 'VIDEO' || Boolean(c.videoId || c.videoUrl);
+    let resolvedVideoId = c.videoId || null;
+    if (isVideoDraft && !resolvedVideoId && c.videoUrl && c.videoUrl.startsWith('/uploads/')) {
+      const diskVideoPath = path.join(process.cwd(), 'public', c.videoUrl.replace(/^\/+/, ''));
+      if (fs.existsSync(diskVideoPath)) {
+        const videoBuf = fs.readFileSync(diskVideoPath);
+        const upRes = await metaAdsService.uploadAdVideo(c.adAccountId, videoBuf, path.basename(diskVideoPath));
+        resolvedVideoId = upRes?.id || null;
+      }
+    }
+
     const metaCreative = await metaAdsService.createAdCreative(c.adAccountId, {
       name: `${c.name} - Creative`,
       pageId: c.pageId,
       instagramActorId: c.instagramActorId,
+      mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
       imageHash: c.imageHash,
       imageUrl: c.imageUrl,
+      videoId: resolvedVideoId,
+      thumbnailHash: c.thumbnailHash || c.imageHash,
+      thumbnailUrl: c.thumbnailUrl || c.imageUrl,
       headline: c.headline,
       primaryText: c.primaryText,
       description: c.description,
@@ -682,12 +755,15 @@ router.get('/campaigns/:id/details', async (req, res) => {
     }
 
     const fallbackAds = [];
-    if (stored && (stored.imageUrl || stored.headline || stored.primaryText)) {
+    if (stored && (stored.imageUrl || stored.videoUrl || stored.headline || stored.primaryText)) {
+      const isVid = String(stored.mediaType || '').toUpperCase() === 'VIDEO' || Boolean(stored.videoId || stored.videoUrl);
       fallbackAds.push({
         adId: stored.meta_ad_id || stored.id,
         adName: stored.name || 'Ad Creative',
         adStatus: stored.status || 'DRAFT',
-        imageUrl: stored.imageUrl || '',
+        imageUrl: stored.thumbnailUrl || stored.imageUrl || '',
+        videoUrl: stored.videoUrl || '',
+        isVideo: isVid,
         headline: stored.headline || '',
         primaryText: stored.primaryText || '',
         ctaType: stored.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE',
