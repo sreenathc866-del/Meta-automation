@@ -138,6 +138,24 @@ async function getPagesAndInstagramAccounts() {
 }
 
 /**
+ * Browse Meta's full detailed targeting category tree for an Ad Account.
+ */
+async function browseTargeting(adAccountId) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
+
+  const response = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/targetingbrowse`, {
+    params: {
+      access_token: token
+    }
+  });
+
+  return response.data?.data || [];
+}
+
+/**
  * Search interest targeting or location targeting using Meta's search API.
  * When searching 'adgeolocation' with a user's countryCode / regionName,
  * local regions & neighborhoods matching the user's current location are fetched
@@ -151,6 +169,50 @@ async function searchTargeting(type = 'adinterest', query, options = {}) {
   const cleanType = String(type || 'adinterest').trim();
   const countryCode = String(options.countryCode || '').trim().toUpperCase();
   const regionName = String(options.regionName || '').trim().toLowerCase();
+
+  if (cleanType === 'detailed' || cleanType === 'all') {
+    const cleanAccountId = normalizeAdAccountId(options.adAccountId || getConfiguredAdAccountId());
+    const requests = [];
+    if (cleanAccountId) {
+      requests.push(
+        axios.get(`${graphBase}/${cleanAccountId}/targetingsearch`, {
+          params: {
+            q: query,
+            limit: 25,
+            access_token: token
+          }
+        })
+      );
+    }
+    requests.push(
+      axios.get(`${graphBase}/search`, {
+        params: {
+          type: 'adinterest',
+          q: query,
+          limit: 20,
+          access_token: token
+        }
+      })
+    );
+
+    const settled = await Promise.allSettled(requests);
+    const seen = new Set();
+    const merged = [];
+    for (const res of settled) {
+      if (res.status !== 'fulfilled') continue;
+      const items = res.value.data?.data || [];
+      for (const item of items) {
+        if (!item || !item.id) continue;
+        const rawType = String(item.type || 'interests').trim().toLowerCase();
+        const normType = rawType === 'adinterest' ? 'interests' : rawType;
+        const uid = `${normType}:${item.id}`;
+        if (seen.has(uid)) continue;
+        seen.add(uid);
+        merged.push({ ...item, type: normType });
+      }
+    }
+    return merged;
+  }
 
   if (cleanType === 'adgeolocation' && /^[A-Z]{2}$/.test(countryCode)) {
     const localReq = axios.get(`${graphBase}/search`, {
@@ -207,6 +269,24 @@ async function searchTargeting(type = 'adinterest', query, options = {}) {
     params: {
       type: cleanType,
       q: query,
+      access_token: token
+    }
+  });
+
+  return response.data?.data || [];
+}
+
+/**
+ * Browse Meta's full detailed targeting category tree for an Ad Account.
+ */
+async function browseTargeting(adAccountId) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
+
+  const response = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/targetingbrowse`, {
+    params: {
       access_token: token
     }
   });
@@ -374,7 +454,9 @@ async function createAdCreative(adAccountId, {
   callToActionType = 'WHATSAPP_MESSAGE', // or 'LEARN_MORE', 'SIGN_UP'
   whatsappPhoneNumber,
   websiteUrl,
-  leadGenFormId
+  leadGenFormId,
+  welcomeMessage,
+  prefilledMessage
 }) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
@@ -388,6 +470,31 @@ async function createAdCreative(adAccountId, {
     destLink = `https://wa.me/${cleanDigits}`;
   } else {
     destLink = websiteUrl || envManager.getEnv('COMPANY_WEBSITE_URL', '');
+  }
+
+  const cleanWelcome = String(welcomeMessage || '').trim();
+  const cleanPrefilled = String(prefilledMessage || '').trim();
+  let pageWelcomeJson = null;
+  if (callToActionType === 'WHATSAPP_MESSAGE' && (cleanWelcome || cleanPrefilled)) {
+    const welcomeObj = {
+      type: 'VISUAL_EDITOR',
+      version: 2,
+      landing_screen_type: 'welcome_message',
+      media_type: 'text',
+      text_format: {
+        message: {
+          text: cleanWelcome || 'Hi! Please let us know how we can help you.',
+          ...(cleanPrefilled ? {
+            ice_breakers: [{ title: cleanPrefilled, payload: cleanPrefilled }]
+          } : {})
+        }
+      },
+      ...(cleanPrefilled ? {
+        autofill_message: { content: cleanPrefilled },
+        customer_action_type: 'autofill_message'
+      } : {})
+    };
+    pageWelcomeJson = JSON.stringify(welcomeObj);
   }
 
   const isVideoCreative = String(mediaType || '').toUpperCase() === 'VIDEO' || Boolean(videoId);
@@ -406,6 +513,9 @@ async function createAdCreative(adAccountId, {
         }
       }
     };
+    if (pageWelcomeJson) {
+      videoData.page_welcome_message = pageWelcomeJson;
+    }
     const finalThumbHash = thumbnailHash || imageHash;
     const finalThumbUrl = thumbnailUrl || imageUrl;
     if (finalThumbHash) {
@@ -426,6 +536,9 @@ async function createAdCreative(adAccountId, {
         type: callToActionType
       }
     };
+    if (pageWelcomeJson) {
+      linkData.page_welcome_message = pageWelcomeJson;
+    }
 
     if (imageHash) {
       linkData.image_hash = imageHash;
@@ -456,10 +569,24 @@ async function createAdCreative(adAccountId, {
       params: { access_token: token }
     });
   } catch (err) {
+    const errMsg = String(err.response?.data?.error?.message || err.message || '');
+    const subcode = err.response?.data?.error?.error_subcode;
+    const hasWelcome = Boolean(
+      payload.object_story_spec?.link_data?.page_welcome_message ||
+      payload.object_story_spec?.video_data?.page_welcome_message
+    );
+
     // If Meta rejects instagram_actor_id (IG actor ID vs Graph IG User ID mismatch), fallback to Page-only creative
-    if (payload.object_story_spec.instagram_actor_id && (err.response?.data?.error?.message?.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
+    if (payload.object_story_spec.instagram_actor_id && (errMsg.includes('instagram_actor_id') || subcode === 1359000)) {
       console.warn('[Meta Ads] instagram_actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
       delete payload.object_story_spec.instagram_actor_id;
+      response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
+        params: { access_token: token }
+      });
+    } else if (hasWelcome && /welcome_message|autofill|ice_breaker|page_welcome_message/i.test(errMsg)) {
+      console.warn('[Meta Ads] page_welcome_message rejected by Meta for this account. Retrying creative without page_welcome_message...');
+      if (payload.object_story_spec.link_data) delete payload.object_story_spec.link_data.page_welcome_message;
+      if (payload.object_story_spec.video_data) delete payload.object_story_spec.video_data.page_welcome_message;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });
@@ -601,8 +728,9 @@ async function getCampaignDetails(campaignId) {
     ...extractCreativeDetails(ad.creative)
   }));
 
-  // Parse targeting from first adset
-  const firstTargeting = adsets[0]?.targeting || {};
+  const firstAdSet = adsets[0] || null;
+  const firstAd = adsRaw[0] || null;
+  const firstTargeting = firstAdSet?.targeting || {};
   const geo = firstTargeting.geo_locations || {};
   const locations = [];
   if (Array.isArray(geo.cities)) {
@@ -639,6 +767,10 @@ async function getCampaignDetails(campaignId) {
     createdTime: data.created_time,
     startTime: data.start_time,
     stopTime: data.stop_time,
+    adSetId: firstAdSet?.id || null,
+    adId: firstAd?.id || null,
+    pageId: firstAdSet?.promoted_object?.page_id || firstAd?.creative?.object_story_spec?.page_id || null,
+    rawTargeting: firstAdSet?.targeting || null,
     ads,
     targeting: {
       ageMin: firstTargeting.age_min || 18,
@@ -648,6 +780,131 @@ async function getCampaignDetails(campaignId) {
       interests
     }
   };
+}
+
+/**
+ * Update an existing Live Meta Campaign, its primary Ad Set, and optionally attach an updated Creative to its Ad.
+ */
+async function updateLiveCampaign(campaignId, updates = {}) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const graphBaseUrl = getGraphBaseUrl();
+
+  let adSetId = updates.adSetId || null;
+  let adId = updates.adId || null;
+  let pageId = updates.pageId || null;
+  let instagramActorId = updates.instagramActorId || null;
+
+  if (!adSetId || !adId || !pageId) {
+    const infoRes = await axios.get(`${graphBaseUrl}/${campaignId}`, {
+      params: {
+        fields: 'id,adsets{id,promoted_object},ads{id,creative{object_story_spec}}',
+        access_token: token
+      }
+    });
+    const info = infoRes.data || {};
+    const firstAdSet = info.adsets?.data?.[0];
+    const firstAd = info.ads?.data?.[0];
+    if (!adSetId && firstAdSet?.id) adSetId = firstAdSet.id;
+    if (!adId && firstAd?.id) adId = firstAd.id;
+    if (!pageId) {
+      pageId = firstAdSet?.promoted_object?.page_id || firstAd?.creative?.object_story_spec?.page_id || null;
+    }
+    if (!instagramActorId) {
+      instagramActorId = firstAd?.creative?.object_story_spec?.instagram_user_id || firstAd?.creative?.object_story_spec?.instagram_actor_id || null;
+    }
+  }
+
+  if (updates.name) {
+    await axios.post(
+      `${graphBaseUrl}/${campaignId}`,
+      { name: String(updates.name).trim() },
+      { params: { access_token: token } }
+    );
+  }
+
+  if (adSetId && (updates.dailyBudget !== undefined || updates.targeting || updates.endTime)) {
+    const adSetPayload = {};
+    if (updates.dailyBudget !== undefined && Number(updates.dailyBudget) > 0) {
+      adSetPayload.daily_budget = Math.round(Number(updates.dailyBudget) * 100);
+    }
+    if (updates.targeting && typeof updates.targeting === 'object') {
+      adSetPayload.targeting = JSON.stringify(updates.targeting);
+    }
+    if (updates.endTime) {
+      const endMs = new Date(updates.endTime).getTime();
+      if (!Number.isNaN(endMs)) {
+        adSetPayload.end_time = Math.floor(endMs / 1000);
+      }
+    }
+    if (Object.keys(adSetPayload).length > 0) {
+      await axios.post(
+        `${graphBaseUrl}/${adSetId}`,
+        adSetPayload,
+        { params: { access_token: token } }
+      );
+    }
+  }
+
+  const hasCreativeChange = Boolean(
+    updates.primaryText !== undefined ||
+    updates.headline !== undefined ||
+    updates.description !== undefined ||
+    updates.imageHash ||
+    updates.imageUrl ||
+    updates.videoId ||
+    updates.welcomeMessage !== undefined ||
+    updates.prefilledMessage !== undefined
+  );
+
+  let updatedCreativeId = null;
+  if (adId && pageId && hasCreativeChange) {
+    const cleanAccountId = normalizeAdAccountId(updates.adAccountId || getConfiguredAdAccountId());
+    if (cleanAccountId) {
+      const isVideo = String(updates.mediaType || '').toUpperCase() === 'VIDEO' || Boolean(updates.videoId || updates.videoUrl);
+      const newCreative = await createAdCreative(cleanAccountId, {
+        name: `${updates.name || 'Campaign'} - Updated Creative`,
+        pageId,
+        instagramActorId,
+        mediaType: isVideo ? 'VIDEO' : 'IMAGE',
+        imageHash: updates.imageHash,
+        imageUrl: updates.imageUrl,
+        videoId: updates.videoId,
+        thumbnailHash: updates.thumbnailHash || updates.imageHash,
+        thumbnailUrl: updates.thumbnailUrl || updates.imageUrl,
+        headline: updates.headline,
+        primaryText: updates.primaryText,
+        description: updates.description,
+        callToActionType: updates.callToActionType || (updates.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
+        whatsappPhoneNumber: updates.whatsappPhoneNumber,
+        websiteUrl: updates.websiteUrl,
+        welcomeMessage: updates.welcomeMessage || '',
+        prefilledMessage: updates.prefilledMessage || ''
+      });
+      updatedCreativeId = newCreative?.id || null;
+      if (updatedCreativeId) {
+        await axios.post(
+          `${graphBaseUrl}/${adId}`,
+          { creative: JSON.stringify({ creative_id: updatedCreativeId }) },
+          { params: { access_token: token } }
+        );
+      }
+    }
+  }
+
+  return { success: true, campaignId, adSetId, adId, creativeId: updatedCreativeId };
+}
+
+/**
+ * Delete an orphan Meta Campaign (used for rollback when AdSet/Creative/Ad creation fails).
+ */
+async function deleteCampaign(campaignId) {
+  const token = getMetaAccessToken();
+  if (!token || !campaignId) return null;
+  const response = await axios.delete(`${getGraphBaseUrl()}/${campaignId}`, {
+    params: { access_token: token }
+  });
+  return response.data;
 }
 
 /**
@@ -735,6 +992,7 @@ module.exports = {
   getAdAccounts,
   getPagesAndInstagramAccounts,
   searchTargeting,
+  browseTargeting,
   uploadAdImage,
   uploadAdVideo,
   createCampaign,
@@ -742,6 +1000,8 @@ module.exports = {
   createAdCreative,
   createAd,
   updateCampaignStatus,
+  updateLiveCampaign,
+  deleteCampaign,
   getCampaignInsights,
   getCampaignDetails,
   extractCreativeDetails,

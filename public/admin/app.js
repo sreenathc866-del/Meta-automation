@@ -1920,6 +1920,7 @@ let uploadedAdImageHash = '';
 let uploadedAdMediaType = 'IMAGE'; // 'IMAGE' or 'VIDEO'
 let uploadedAdVideoId = '';
 let uploadedAdVideoUrl = '';
+let activeAdPreviewTab = 'ad'; // 'ad' or 'destination'
 
 function toggleAdsPanel() {
     const adsPanel = document.getElementById('ads-panel');
@@ -2223,6 +2224,8 @@ function renderCampaignsTable() {
                 } else if (!c.published && !c.meta_campaign_id) {
                     actionBtns += `<button onclick="publishCampaign('${safeCampId}', this)" style="background: #2563eb; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">🚀 Publish to Meta</button>`;
                 }
+                actionBtns += `<button onclick="editCampaignDraft('${safeCampId}')" style="background: transparent; color: #6366f1; border: 1px solid #a5b4fc; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">✏️ Edit</button>`;
+                actionBtns += `<button onclick="editLiveCampaign('${safeCampId}')" style="background: transparent; color: #6366f1; border: 1px solid #a5b4fc; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">✏️ Edit</button>`;
                 actionBtns += `<button onclick="viewCampaignDetails('${safeCampId}')" style="background: transparent; color: #0ea5e9; border: 1px solid #0ea5e9; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">🖼️ View Ad</button>`;
                 actionBtns += `<button onclick="deleteCampaignDraft('${safeCampId}', this)" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;" title="Delete this draft">🗑️ Delete</button>`;
             } else {
@@ -2231,6 +2234,7 @@ function renderCampaignsTable() {
                 } else {
                     actionBtns += `<button onclick="toggleCampaignStatus('${safeCampId}', 'ACTIVE', this)" style="background: #10b981; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 600; white-space: nowrap;">Resume</button>`;
                 }
+                actionBtns += `<button onclick="editLiveCampaign('${safeCampId}')" style="background: transparent; color: #6366f1; border: 1px solid #a5b4fc; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">✏️ Edit</button>`;
                 actionBtns += `<button onclick="viewCampaignDetails('${safeCampId}')" style="background: transparent; color: #0ea5e9; border: 1px solid #0ea5e9; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">🖼️ View Ad</button>`;
                 actionBtns += `<button onclick="viewCampaignInsights('${safeCampId}')" style="background: transparent; color: #3b82f6; border: 1px solid #3b82f6; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">Insights</button>`;
             }
@@ -2512,7 +2516,224 @@ async function useCurrentLocationForAd() {
     }
 }
 
+let editingCampaignDraftId = null;
+let editingLiveCampaignId = null;
+window._editingLiveMetaRefs = null;
+
+function validateWelcomeMessage() {
+    const input = document.getElementById('camp-welcome-message');
+    const countEl = document.getElementById('camp-welcome-count');
+    const errEl = document.getElementById('camp-welcome-error');
+    const val = input ? input.value : '';
+    const len = val.length;
+    const isValid = len <= 300;
+
+    if (countEl) {
+        countEl.innerText = `${len} / 300`;
+        countEl.style.color = isValid ? 'var(--text-secondary)' : '#dc2626';
+    }
+    if (input) {
+        input.style.borderColor = isValid ? 'var(--border-color)' : '#dc2626';
+    }
+    if (errEl) {
+        errEl.style.display = isValid ? 'none' : 'block';
+    }
+    return isValid;
+}
+
+function validateCampaignCreativeFields() {
+    let valid = true;
+
+    const primEl = document.getElementById('camp-primary-text');
+    const primCount = document.getElementById('camp-primary-count');
+    const primErr = document.getElementById('camp-primary-error');
+    if (primEl) {
+        const val = primEl.value || '';
+        const len = val.length;
+        if (primCount) {
+            primCount.innerText = `${len} / 2200`;
+            primCount.style.color = len > 2200 ? '#dc2626' : 'var(--text-secondary)';
+        }
+        if (len > 2200) {
+            valid = false;
+            primEl.style.borderColor = '#dc2626';
+            if (primErr) { primErr.innerText = '⚠️ Primary text cannot exceed 2200 characters.'; primErr.style.color = '#dc2626'; primErr.style.display = 'block'; }
+        } else if (/\*\*[^*]+\*\*/.test(val)) {
+            primEl.style.borderColor = 'var(--border-color)';
+            if (primErr) { primErr.innerText = 'ℹ️ Meta ads render plain text — **bold** markdown will appear literally.'; primErr.style.color = '#d97706'; primErr.style.display = 'block'; }
+        } else {
+            primEl.style.borderColor = 'var(--border-color)';
+            if (primErr) primErr.style.display = 'none';
+        }
+    }
+
+    const headEl = document.getElementById('camp-headline');
+    const headCount = document.getElementById('camp-headline-count');
+    const headErr = document.getElementById('camp-headline-error');
+    if (headEl) {
+        const len = (headEl.value || '').length;
+        if (headCount) {
+            headCount.innerText = `${len} / 255 (40 rec.)`;
+            headCount.style.color = len > 255 ? '#dc2626' : (len > 40 ? '#d97706' : 'var(--text-secondary)');
+        }
+        if (len > 255) {
+            valid = false;
+            headEl.style.borderColor = '#dc2626';
+            if (headErr) { headErr.innerText = '⚠️ Headline cannot exceed 255 characters.'; headErr.style.display = 'block'; }
+        } else {
+            headEl.style.borderColor = 'var(--border-color)';
+            if (headErr) headErr.style.display = 'none';
+        }
+    }
+
+    const descEl = document.getElementById('camp-description');
+    const descCount = document.getElementById('camp-description-count');
+    const descErr = document.getElementById('camp-description-error');
+    if (descEl) {
+        const len = (descEl.value || '').length;
+        if (descCount) {
+            descCount.innerText = `${len} / 255 (30 rec.)`;
+            descCount.style.color = len > 255 ? '#dc2626' : (len > 30 ? '#d97706' : 'var(--text-secondary)');
+        }
+        if (len > 255) {
+            valid = false;
+            descEl.style.borderColor = '#dc2626';
+            if (descErr) { descErr.innerText = '⚠️ Description cannot exceed 255 characters.'; descErr.style.display = 'block'; }
+        } else {
+            descEl.style.borderColor = 'var(--border-color)';
+            if (descErr) descErr.style.display = 'none';
+        }
+    }
+
+    const preEl = document.getElementById('camp-prefilled-message');
+    const preCount = document.getElementById('camp-prefilled-count');
+    const preErr = document.getElementById('camp-prefilled-error');
+    if (preEl) {
+        const len = (preEl.value || '').length;
+        if (preCount) {
+            preCount.innerText = `${len} / 300`;
+            preCount.style.color = len > 300 ? '#dc2626' : 'var(--text-secondary)';
+        }
+        if (len > 300) {
+            valid = false;
+            preEl.style.borderColor = '#dc2626';
+            if (preErr) { preErr.innerText = '⚠️ Pre-filled message cannot exceed 300 characters.'; preErr.style.display = 'block'; }
+        } else {
+            preEl.style.borderColor = 'var(--border-color)';
+            if (preErr) preErr.style.display = 'none';
+        }
+    }
+
+    return valid;
+}
+
+function validateBudgetField() {
+    const budgetEl = document.getElementById('camp-budget');
+    const errEl = document.getElementById('camp-budget-error');
+    if (!budgetEl) return true;
+    const val = Number(budgetEl.value || 0);
+    const minVal = Number(metaMinDailyBudget || 94);
+    const isValid = Number.isFinite(val) && val >= minVal;
+    budgetEl.style.borderColor = isValid ? 'var(--border-color)' : '#dc2626';
+    if (errEl) {
+        if (!isValid) {
+            errEl.innerText = `⚠️ Daily budget must be at least ₹${minVal}.00.`;
+            errEl.style.display = 'block';
+        } else {
+            errEl.style.display = 'none';
+        }
+    }
+    return isValid;
+}
+
+function validateAgeRange() {
+    const minEl = document.getElementById('camp-age-min');
+    const maxEl = document.getElementById('camp-age-max');
+    const errEl = document.getElementById('camp-age-error');
+    if (!minEl || !maxEl) return true;
+    const minAge = parseInt(minEl.value, 10);
+    const maxAge = parseInt(maxEl.value, 10);
+    let msg = '';
+    if (Number.isNaN(minAge) || Number.isNaN(maxAge) || minAge < 18 || maxAge > 65) {
+        msg = '⚠️ Age must be between 18 and 65.';
+    } else if (minAge > maxAge) {
+        msg = '⚠️ Minimum age cannot be greater than maximum age.';
+    }
+    minEl.style.borderColor = msg ? '#dc2626' : 'var(--border-color)';
+    maxEl.style.borderColor = msg ? '#dc2626' : 'var(--border-color)';
+    if (errEl) {
+        errEl.innerText = msg;
+        errEl.style.display = msg ? 'block' : 'none';
+    }
+    return !msg;
+}
+
+function validateLocationConflicts() {
+    const errEl = document.getElementById('camp-location-error');
+    if (!errEl) return true;
+    const hasCountry = selectedLocations.some(l => l.type === 'country');
+    const hasRegion = selectedLocations.some(l => l.type === 'region');
+    const hasSubArea = selectedLocations.some(l => l.type !== 'country' && l.type !== 'region');
+
+    let warn = '';
+    if (hasCountry && (hasRegion || hasSubArea)) {
+        warn = '⚠️ Country-wide targeting overlaps with specific states/cities — Meta will broaden reach to the whole country.';
+    } else if (hasRegion && hasSubArea) {
+        warn = '⚠️ Entire State targeting overlaps with city/radius pins — Meta will target the entire state.';
+    }
+    errEl.innerText = warn;
+    errEl.style.display = warn ? 'block' : 'none';
+    return true;
+}
+
+function validateCampaignForm() {
+    const dest = document.getElementById('camp-destination')?.value || 'WHATSAPP';
+    const errors = [];
+    if (dest === 'WHATSAPP' && !validateWelcomeMessage()) {
+        errors.push('Welcome Message exceeds 300 characters.');
+    } else {
+        validateWelcomeMessage();
+    }
+    if (!validateCampaignCreativeFields()) {
+        errors.push('One or more ad creative text fields exceed Meta character limits.');
+    }
+    if (!validateBudgetField()) {
+        errors.push(`Daily budget must be at least ₹${metaMinDailyBudget}.`);
+    }
+    if (!validateAgeRange()) {
+        errors.push('Age range must be between 18 and 65 with Min ≤ Max.');
+    }
+    validateLocationConflicts();
+
+    const banner = document.getElementById('camp-form-error-banner');
+    if (banner) {
+        if (errors.length > 0) {
+            banner.innerText = '⚠️ Please fix before saving: ' + errors.join(' ');
+            banner.style.display = 'block';
+        } else {
+            banner.style.display = 'none';
+        }
+    }
+    return { valid: errors.length === 0, errors };
+}
+
 function openNewCampaignModal() {
+    editingCampaignDraftId = null;
+    editingLiveCampaignId = null;
+    window._editingLiveMetaRefs = null;
+
+    const saveBtn = document.getElementById('camp-save-draft-btn');
+    if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerText = '💾 Save Draft';
+    }
+    const destSelect = document.getElementById('camp-destination');
+    if (destSelect) destSelect.disabled = false;
+    const liveBanner = document.getElementById('camp-live-edit-banner');
+    if (liveBanner) liveBanner.style.display = 'none';
+    const formErrBanner = document.getElementById('camp-form-error-banner');
+    if (formErrBanner) formErrBanner.style.display = 'none';
+
     uploadedAdMediaType = 'IMAGE';
     uploadedAdVideoId = '';
     uploadedAdVideoUrl = '';
@@ -2522,6 +2743,16 @@ function openNewCampaignModal() {
     if (mediaStatusEl) { mediaStatusEl.style.display = 'none'; mediaStatusEl.innerText = ''; }
     const fileInput = document.getElementById('camp-image-file');
     if (fileInput) fileInput.value = '';
+    const welcomeInput = document.getElementById('camp-welcome-message');
+    if (welcomeInput) welcomeInput.value = 'Hi! Please let us know how we can help you.';
+    const prefilledInput = document.getElementById('camp-prefilled-message');
+    if (prefilledInput) prefilledInput.value = 'Hello! Can I get more info on this?';
+    validateWelcomeMessage();
+    validateCampaignCreativeFields();
+    validateBudgetField();
+    validateAgeRange();
+    validateLocationConflicts();
+    switchAdPreviewTab('ad');
 
     document.getElementById('campaign-modal').style.display = 'flex';
     detectUserGeoContext();
@@ -2549,17 +2780,61 @@ function openNewCampaignModal() {
     populateWhatsAppNumbers();
 }
 
-function renderLocationChips() {
+function syncLeafletMapWithLocation(loc) {
+    if (!loc) return;
+    const isWhole = Boolean(loc.isWholeArea || loc.type === 'region' || loc.type === 'country');
+    const radiusBar = document.getElementById('map-radius-bar');
+    const wholeBar = document.getElementById('map-whole-region-bar');
+    if (radiusBar) radiusBar.style.display = isWhole ? 'none' : 'flex';
+    if (wholeBar) wholeBar.style.display = isWhole ? 'flex' : 'none';
+
+    const slider = document.getElementById('camp-radius-slider');
+    const display = document.getElementById('radius-val-display');
+    if (slider) slider.value = loc.radiusKm || 40;
+    if (display) display.innerText = loc.radiusKm || 40;
+
+    if (!audienceMap) return;
+    const zoom = isWhole ? (loc.type === 'country' ? 4 : 7) : 10;
+    audienceMap.setView([loc.lat, loc.lon], zoom);
+
+    const popupHtml = isWhole
+        ? `<b>${escapeHtmlSafe(loc.name)}</b><br>${loc.type === 'country' ? 'Whole Country Targeting' : 'Whole State / Region Targeting'}`
+        : `<b>${escapeHtmlSafe(loc.name)}</b><br>Target Radius: ${loc.radiusKm} km`;
+
+    if (audienceMarker) {
+        audienceMarker.setLatLng([loc.lat, loc.lon]);
+        audienceMarker.setPopupContent(popupHtml).openPopup();
+    }
+    if (audienceCircle) {
+        if (isWhole) {
+            if (audienceMap.hasLayer(audienceCircle)) {
+                audienceMap.removeLayer(audienceCircle);
+            }
+        } else {
+            if (!audienceMap.hasLayer(audienceCircle)) {
+                audienceCircle.addTo(audienceMap);
+            }
+            audienceCircle.setLatLng([loc.lat, loc.lon]);
+            audienceCircle.setRadius((loc.radiusKm || 40) * 1000);
+        }
+    }
+}
+
+function renderSelectedLocations() {
     const container = document.getElementById('selected-locations-container');
     if (!container) return;
     container.innerHTML = '';
 
     selectedLocations.forEach((loc, idx) => {
+        const isWhole = Boolean(loc.isWholeArea || loc.type === 'region' || loc.type === 'country');
+        const badgeText = isWhole
+            ? (loc.type === 'country' ? 'Whole Country' : 'Whole State')
+            : `+${loc.radiusKm} km`;
         const chip = document.createElement('div');
-        chip.style.cssText = 'display: inline-flex; align-items: center; gap: 8px; background: #2563eb; color: white; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;';
+        chip.style.cssText = `display: inline-flex; align-items: center; gap: 8px; background: ${isWhole ? '#0f766e' : '#2563eb'}; color: white; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;`;
         chip.innerHTML = `
-            <span onclick="focusLocationOnMap(${idx})">📍 ${loc.name}</span>
-            <span style="font-size: 0.75rem; background: rgba(255,255,255,0.25); color: white; border-radius: 10px; padding: 2px 8px;">+${loc.radiusKm} km</span>
+            <span onclick="focusLocationOnMap(${idx})">${isWhole ? '🗺️' : '📍'} ${escapeHtmlSafe(loc.name)}</span>
+            <span style="font-size: 0.75rem; background: rgba(255,255,255,0.25); color: white; border-radius: 10px; padding: 2px 8px;">${badgeText}</span>
             <button type="button" onclick="removeLocationChip(${idx})" style="background: none; border: none; color: white; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px;">✖</button>
         `;
         container.appendChild(chip);
@@ -2569,26 +2844,17 @@ function renderLocationChips() {
     if (hiddenLocs) {
         hiddenLocs.value = selectedLocations.length > 0 ? selectedLocations.map(l => l.name).join(', ') : 'India';
     }
+    if (typeof validateLocationConflicts === 'function') validateLocationConflicts();
+}
+
+function renderLocationChips() {
+    return renderSelectedLocations();
 }
 
 function focusLocationOnMap(idx) {
     if (!selectedLocations[idx]) return;
     selectedLocationData = selectedLocations[idx];
-    const slider = document.getElementById('camp-radius-slider');
-    const display = document.getElementById('radius-val-display');
-    if (slider) slider.value = selectedLocationData.radiusKm;
-    if (display) display.innerText = selectedLocationData.radiusKm;
-    if (audienceMap) {
-        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 10);
-        if (audienceMarker) {
-            audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceMarker.setPopupContent(`<b>${selectedLocationData.name}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`).openPopup();
-        }
-        if (audienceCircle) {
-            audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceCircle.setRadius(selectedLocationData.radiusKm * 1000);
-        }
-    }
+    syncLeafletMapWithLocation(selectedLocationData);
 }
 
 function removeLocationChip(idx) {
@@ -2618,7 +2884,9 @@ function initAudienceMap() {
     document.getElementById('map-wrapper').style.display = 'block';
 
     if (!audienceMap) {
-        audienceMap = L.map('audience-map').setView([selectedLocationData.lat, selectedLocationData.lon], 9);
+        const isWhole = Boolean(selectedLocationData.isWholeArea || selectedLocationData.type === 'region' || selectedLocationData.type === 'country');
+        const initialZoom = isWhole ? (selectedLocationData.type === 'country' ? 4 : 7) : 9;
+        audienceMap = L.map('audience-map').setView([selectedLocationData.lat, selectedLocationData.lon], initialZoom);
         
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '© OpenStreetMap contributors',
@@ -2630,23 +2898,22 @@ function initAudienceMap() {
             fillColor: '#3b82f6',
             fillOpacity: 0.28,
             weight: 2,
-            radius: selectedLocationData.radiusKm * 1000
-        }).addTo(audienceMap);
+            radius: (selectedLocationData.radiusKm || 40) * 1000
+        });
+        if (!isWhole) audienceCircle.addTo(audienceMap);
 
-        audienceMarker = L.marker([selectedLocationData.lat, selectedLocationData.lon]).addTo(audienceMap)
-            .bindPopup(`<b>${selectedLocationData.name}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`)
-            .openPopup();
+        audienceMarker = L.marker([selectedLocationData.lat, selectedLocationData.lon]).addTo(audienceMap);
     } else {
         audienceMap.invalidateSize();
-        audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-        audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-        centerMapOnSelected();
     }
+    syncLeafletMapWithLocation(selectedLocationData);
 }
 
 function centerMapOnSelected() {
     if (!audienceMap || !selectedLocationData) return;
-    audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 9);
+    const isWhole = Boolean(selectedLocationData.isWholeArea || selectedLocationData.type === 'region' || selectedLocationData.type === 'country');
+    const zoom = isWhole ? (selectedLocationData.type === 'country' ? 4 : 7) : 9;
+    audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], zoom);
 }
 
 function updateAudienceRadius(km) {
@@ -2758,7 +3025,7 @@ async function handleLocationInput(query) {
 }
 
 // Select location from dropdown & automatically Geocode + render Map
-async function selectLocation(fullName, locObj = {}) {
+async function addSelectedLocation(fullName, locObj = {}) {
     const dropdown = document.getElementById('location-suggestions-dropdown');
     if (dropdown) dropdown.style.display = 'none';
     const searchInput = document.getElementById('camp-location-search');
@@ -2766,13 +3033,18 @@ async function selectLocation(fullName, locObj = {}) {
     
     const radius = parseInt(document.getElementById('camp-radius-slider')?.value || 40, 10);
     const hasExplicitCoords = Number.isFinite(Number(locObj?.lat)) && Number.isFinite(Number(locObj?.lon));
+    const locType = String(locObj?.type || 'custom').toLowerCase();
+    const isWholeArea = locType === 'region' || locType === 'country';
     const newLoc = {
         name: fullName,
+        type: locType,
+        isWholeArea,
         lat: hasExplicitCoords ? Number(locObj.lat) : (Number(userGeoContext.lat) || 10.0),
         lon: hasExplicitCoords ? Number(locObj.lon) : (Number(userGeoContext.lon) || 76.0),
-        radiusKm: radius,
+        radiusKm: isWholeArea ? null : radius,
         country_code: locObj?.country_code || '',
         region: locObj?.region || '',
+        region_id: locObj?.region_id || (locType === 'region' ? locObj?.key : '') || '',
         metaKey: locObj?.key || null
     };
 
@@ -2781,7 +3053,7 @@ async function selectLocation(fullName, locObj = {}) {
     }
     selectedLocationData = selectedLocations.find(l => l.name === fullName) || newLoc;
 
-    renderLocationChips();
+    renderSelectedLocations();
     document.getElementById('no-location-msg').style.display = 'none';
 
     // Geocode coordinates via OpenStreetMap Nominatim (constrained to country_code when known)
@@ -2801,17 +3073,11 @@ async function selectLocation(fullName, locObj = {}) {
     }
 
     initAudienceMap();
-    if (audienceMap) {
-        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 10);
-        if (audienceMarker) {
-            audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceMarker.setPopupContent(`<b>${fullName}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`).openPopup();
-        }
-        if (audienceCircle) {
-            audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceCircle.setRadius(selectedLocationData.radiusKm * 1000);
-        }
-    }
+    syncLeafletMapWithLocation(selectedLocationData);
+}
+
+function selectLocation(fullName, locObj = {}) {
+    return addSelectedLocation(fullName, locObj);
 }
 
 // Close dropdown on outside click
@@ -2824,7 +3090,381 @@ document.addEventListener('click', (e) => {
 });
 
 function closeCampaignModal() {
+    editingCampaignDraftId = null;
+    editingLiveCampaignId = null;
+    window._editingLiveMetaRefs = null;
+    const destSelect = document.getElementById('camp-destination');
+    if (destSelect) destSelect.disabled = false;
+    const liveBanner = document.getElementById('camp-live-edit-banner');
+    if (liveBanner) liveBanner.style.display = 'none';
     document.getElementById('campaign-modal').style.display = 'none';
+}
+
+function hydrateCampaignLocationsFromTargeting(targeting = {}, fallbackLocationLabel = '', locationDetails = null) {
+    selectedLocations = [];
+    if (Array.isArray(locationDetails) && locationDetails.length > 0) {
+        selectedLocations = locationDetails.map(l => ({ ...l }));
+    } else {
+        const geo = targeting.geo_locations || {};
+        const savedLocNames = String(fallbackLocationLabel || '').split(',').map(s => s.trim()).filter(Boolean);
+        let nameIdx = 0;
+
+        if (Array.isArray(geo.regions)) {
+            geo.regions.forEach(r => {
+                const label = r.name || savedLocNames[nameIdx++] || `Region ${r.key}`;
+                selectedLocations.push({
+                    name: label,
+                    type: 'region',
+                    isWholeArea: true,
+                    lat: 10.0,
+                    lon: 76.0,
+                    radiusKm: null,
+                    region_id: r.key,
+                    metaKey: r.key
+                });
+            });
+        }
+        if (Array.isArray(geo.countries)) {
+            geo.countries.forEach(cc => {
+                const label = savedLocNames[nameIdx++] || cc;
+                selectedLocations.push({
+                    name: label,
+                    type: 'country',
+                    isWholeArea: true,
+                    lat: 20.5937,
+                    lon: 78.9629,
+                    radiusKm: null,
+                    country_code: cc,
+                    metaKey: cc
+                });
+            });
+        }
+        if (Array.isArray(geo.cities)) {
+            geo.cities.forEach(c => {
+                const label = c.name || savedLocNames[nameIdx++] || `City ${c.key}`;
+                selectedLocations.push({
+                    name: label,
+                    type: 'city',
+                    isWholeArea: false,
+                    lat: 10.0,
+                    lon: 76.0,
+                    radiusKm: Number(c.radius) || 40,
+                    metaKey: c.key
+                });
+            });
+        }
+        if (Array.isArray(geo.custom_locations)) {
+            geo.custom_locations.forEach(cl => {
+                const label = cl.name || savedLocNames[nameIdx++] || `${Number(cl.latitude).toFixed(3)}, ${Number(cl.longitude).toFixed(3)}`;
+                selectedLocations.push({
+                    name: label,
+                    type: 'custom',
+                    isWholeArea: false,
+                    lat: Number(cl.latitude) || 10.0,
+                    lon: Number(cl.longitude) || 76.0,
+                    radiusKm: Number(cl.radius) || 40,
+                    metaKey: null
+                });
+            });
+        }
+    }
+
+    selectedLocationData = selectedLocations[0] || null;
+    renderLocationChips();
+    const noLocMsg = document.getElementById('no-location-msg');
+    const mapWrap = document.getElementById('map-wrapper');
+    if (selectedLocations.length > 0) {
+        if (noLocMsg) noLocMsg.style.display = 'none';
+        if (mapWrap) mapWrap.style.display = 'block';
+    } else {
+        if (noLocMsg) noLocMsg.style.display = 'block';
+        if (mapWrap) mapWrap.style.display = 'none';
+    }
+}
+
+function hydrateCampaignInterestsFromTargeting(targeting = {}) {
+    selectedInterestsList = [];
+    const flexSpec = Array.isArray(targeting.flexible_spec) ? targeting.flexible_spec[0] : null;
+    if (flexSpec && typeof flexSpec === 'object') {
+        Object.entries(flexSpec).forEach(([fieldKey, items]) => {
+            if (!Array.isArray(items)) return;
+            items.forEach(item => {
+                if (!item || !item.id) return;
+                selectedInterestsList.push({
+                    id: item.id,
+                    name: item.name || item.id,
+                    type: fieldKey,
+                    path: []
+                });
+            });
+        });
+    }
+    renderSelectedInterests();
+}
+
+function editCampaignDraft(id) {
+    const draft = (allCampaignsCache || []).find(c => String(c.id || c.meta_campaign_id) === String(id));
+    if (!draft) {
+        alert('Campaign draft not found.');
+        return;
+    }
+
+    editingCampaignDraftId = String(draft.id || id);
+    editingLiveCampaignId = null;
+    window._editingLiveMetaRefs = null;
+
+    const destSelect = document.getElementById('camp-destination');
+    if (destSelect) destSelect.disabled = false;
+    const liveBanner = document.getElementById('camp-live-edit-banner');
+    if (liveBanner) liveBanner.style.display = 'none';
+    const formErrBanner = document.getElementById('camp-form-error-banner');
+    if (formErrBanner) formErrBanner.style.display = 'none';
+
+    const saveBtn = document.getElementById('camp-save-draft-btn');
+    if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerText = '💾 Update Draft';
+    }
+
+    const setVal = (elId, val) => {
+        const el = document.getElementById(elId);
+        if (el) el.value = val ?? '';
+    };
+
+    setVal('camp-name', draft.name || '');
+    setVal('camp-primary-text', draft.primaryText || '');
+    setVal('camp-headline', draft.headline || '');
+    setVal('camp-description', draft.description || '');
+
+    const isVideo = String(draft.mediaType || '').toUpperCase() === 'VIDEO' || Boolean(draft.videoUrl || draft.videoId);
+    uploadedAdMediaType = isVideo ? 'VIDEO' : 'IMAGE';
+    uploadedAdImagePublicUrl = draft.imageUrl || draft.thumbnailUrl || '';
+    uploadedAdImageHash = draft.imageHash || draft.thumbnailHash || '';
+    uploadedAdVideoUrl = draft.videoUrl || '';
+    uploadedAdVideoId = draft.videoId || '';
+    setVal('camp-image-url', isVideo ? (draft.videoUrl || draft.imageUrl || '') : (draft.imageUrl || ''));
+
+    const fileInput = document.getElementById('camp-image-file');
+    if (fileInput) fileInput.value = '';
+    const mediaStatusEl = document.getElementById('camp-media-upload-status');
+    if (mediaStatusEl) {
+        if (isVideo && (uploadedAdVideoId || uploadedAdVideoUrl)) {
+            mediaStatusEl.style.display = 'block';
+            mediaStatusEl.innerText = '✅ Existing video ready';
+        } else if (uploadedAdImageHash || uploadedAdImagePublicUrl) {
+            mediaStatusEl.style.display = 'block';
+            mediaStatusEl.innerText = '✅ Existing image ready';
+        } else {
+            mediaStatusEl.style.display = 'none';
+            mediaStatusEl.innerText = '';
+        }
+    }
+
+    const dest = draft.destinationType || 'WHATSAPP';
+    setVal('camp-destination', dest);
+    onDestinationChange(dest);
+
+    setVal('camp-whatsapp-number', draft.whatsappPhoneNumber || '');
+    setVal('camp-website-url', draft.websiteUrl || '');
+    setVal('camp-welcome-message', draft.welcomeMessage || 'Hi! Please let us know how we can help you.');
+    setVal('camp-prefilled-message', draft.prefilledMessage || 'Hello! Can I get more info on this?');
+
+    setVal('camp-placements', draft.placements || 'ALL');
+    const budgetVal = draft.dailyBudget || draft.budget || '500';
+    setVal('camp-budget', budgetVal);
+    setVal('camp-budget-slider', budgetVal);
+    onBudgetChange(budgetVal, 'input');
+
+    const targeting = draft.targeting || {};
+    setVal('camp-age-min', targeting.age_min || 21);
+    setVal('camp-age-max', targeting.age_max || 65);
+    const ageMinDisp = document.getElementById('age-min-display');
+    const ageMaxDisp = document.getElementById('age-max-display');
+    if (ageMinDisp) ageMinDisp.innerText = targeting.age_min || 21;
+    if (ageMaxDisp) ageMaxDisp.innerText = (targeting.age_max || 65) == 65 ? '65+' : (targeting.age_max || 65);
+
+    let genderVal = draft.gender || 'ALL';
+    if (!draft.gender && Array.isArray(targeting.genders)) {
+        if (targeting.genders.includes(1)) genderVal = 'MEN';
+        else if (targeting.genders.includes(2)) genderVal = 'WOMEN';
+    }
+    const genderRadio = document.querySelector(`input[name="camp-gender"][value="${genderVal}"]`);
+    if (genderRadio) genderRadio.checked = true;
+
+    let startDateVal = draft.startDate || '';
+    let startTimeVal = '00:00';
+    if (draft.startTime && String(draft.startTime).includes('T')) {
+        const dt = new Date(draft.startTime);
+        if (!Number.isNaN(dt.getTime())) {
+            if (!startDateVal) startDateVal = dt.toISOString().slice(0, 10);
+            startTimeVal = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        }
+    }
+    setVal('camp-start-date', startDateVal);
+    setVal('camp-start-time', startTimeVal);
+
+    const durationType = draft.durationType || 'CONTINUOUS';
+    const durRadio = document.querySelector(`input[name="camp-duration-type"][value="${durationType}"]`);
+    if (durRadio) durRadio.checked = true;
+    if (typeof toggleEndDateUI === 'function') toggleEndDateUI(durationType === 'END_DATE');
+    setVal('camp-end-date', draft.endDate || '');
+    let endTimeVal = '23:59';
+    if (draft.endTime && String(draft.endTime).includes('T')) {
+        const edt = new Date(draft.endTime);
+        if (!Number.isNaN(edt.getTime())) {
+            endTimeVal = `${String(edt.getHours()).padStart(2, '0')}:${String(edt.getMinutes()).padStart(2, '0')}`;
+        }
+    }
+    setVal('camp-end-time', endTimeVal);
+    const bizHoursEl = document.getElementById('camp-business-hours');
+    if (bizHoursEl) bizHoursEl.checked = Boolean(draft.businessHoursOnly);
+
+    hydrateCampaignLocationsFromTargeting(targeting, draft.locations, draft.locationDetails);
+    hydrateCampaignInterestsFromTargeting(targeting);
+
+    switchAdPreviewTab('ad');
+    document.getElementById('campaign-modal').style.display = 'flex';
+    detectUserGeoContext();
+    populateWhatsAppNumbers();
+    validateWelcomeMessage();
+    validateCampaignCreativeFields();
+    validateBudgetField();
+    validateAgeRange();
+    validateLocationConflicts();
+    updateAdPreview();
+    if (selectedLocationData) {
+        setTimeout(() => {
+            initAudienceMap();
+            syncLeafletMapWithLocation(selectedLocationData);
+        }, 200);
+    }
+}
+
+async function editLiveCampaign(id) {
+    try {
+        const res = await fetch(`/api/ads/campaigns/${encodeURIComponent(id)}/details`);
+        const data = await res.json();
+        if (!res.ok || !data.details) {
+            throw new Error(data.error || 'Failed to load live campaign details');
+        }
+        const details = data.details;
+
+        editingLiveCampaignId = String(id);
+        editingCampaignDraftId = null;
+        window._editingLiveMetaRefs = {
+            adSetId: details.adSetId || null,
+            adId: details.adId || null,
+            pageId: details.pageId || null
+        };
+
+        const liveBanner = document.getElementById('camp-live-edit-banner');
+        if (liveBanner) liveBanner.style.display = 'block';
+        const formErrBanner = document.getElementById('camp-form-error-banner');
+        if (formErrBanner) formErrBanner.style.display = 'none';
+
+        const saveBtn = document.getElementById('camp-save-draft-btn');
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerText = '💾 Update on Meta';
+        }
+
+        const setVal = (elId, val) => {
+            const el = document.getElementById(elId);
+            if (el) el.value = val ?? '';
+        };
+
+        const firstAd = Array.isArray(details.ads) && details.ads.length > 0 ? details.ads[0] : {};
+        setVal('camp-name', details.name || '');
+        setVal('camp-primary-text', firstAd.primaryText || '');
+        setVal('camp-headline', firstAd.headline || '');
+        setVal('camp-description', firstAd.description || '');
+
+        const isVideo = Boolean(firstAd.videoId || firstAd.videoUrl);
+        uploadedAdMediaType = isVideo ? 'VIDEO' : 'IMAGE';
+        uploadedAdImagePublicUrl = firstAd.imageUrl || firstAd.thumbnailUrl || '';
+        uploadedAdImageHash = firstAd.imageHash || '';
+        uploadedAdVideoUrl = firstAd.videoUrl || '';
+        uploadedAdVideoId = firstAd.videoId || '';
+        setVal('camp-image-url', isVideo ? (firstAd.videoUrl || firstAd.imageUrl || '') : (firstAd.imageUrl || ''));
+
+        const fileInput = document.getElementById('camp-image-file');
+        if (fileInput) fileInput.value = '';
+        const mediaStatusEl = document.getElementById('camp-media-upload-status');
+        if (mediaStatusEl) {
+            if (uploadedAdImagePublicUrl || uploadedAdVideoUrl) {
+                mediaStatusEl.style.display = 'block';
+                mediaStatusEl.innerText = isVideo ? '✅ Live video attached' : '✅ Live image attached';
+            } else {
+                mediaStatusEl.style.display = 'none';
+            }
+        }
+
+        const objective = String(details.objective || '').toUpperCase();
+        const inferredDest = objective === 'OUTCOME_TRAFFIC' ? 'WEBSITE' : 'WHATSAPP';
+        const destSelect = document.getElementById('camp-destination');
+        if (destSelect) {
+            destSelect.value = inferredDest;
+            destSelect.disabled = true;
+        }
+        onDestinationChange(inferredDest);
+
+        setVal('camp-welcome-message', firstAd.welcomeMessage || 'Hi! Please let us know how we can help you.');
+        setVal('camp-prefilled-message', firstAd.prefilledMessage || 'Hello! Can I get more info on this?');
+
+        const budgetVal = details.dailyBudget || 500;
+        setVal('camp-budget', budgetVal);
+        setVal('camp-budget-slider', budgetVal);
+        onBudgetChange(budgetVal, 'input');
+
+        const rawTargeting = details.rawTargeting || {};
+        setVal('camp-age-min', rawTargeting.age_min || details.targeting?.ageMin || 21);
+        setVal('camp-age-max', rawTargeting.age_max || details.targeting?.ageMax || 65);
+
+        let genderVal = 'ALL';
+        if (Array.isArray(rawTargeting.genders)) {
+            if (rawTargeting.genders.includes(1) && !rawTargeting.genders.includes(2)) genderVal = 'MEN';
+            else if (rawTargeting.genders.includes(2) && !rawTargeting.genders.includes(1)) genderVal = 'WOMEN';
+        }
+        const genderRadio = document.querySelector(`input[name="camp-gender"][value="${genderVal}"]`);
+        if (genderRadio) genderRadio.checked = true;
+
+        if (details.stopTime) {
+            const edt = new Date(details.stopTime);
+            if (!Number.isNaN(edt.getTime())) {
+                const endDur = document.querySelector('input[name="camp-duration-type"][value="END_DATE"]');
+                if (endDur) endDur.checked = true;
+                if (typeof toggleEndDateUI === 'function') toggleEndDateUI(true);
+                setVal('camp-end-date', edt.toISOString().slice(0, 10));
+                setVal('camp-end-time', `${String(edt.getHours()).padStart(2, '0')}:${String(edt.getMinutes()).padStart(2, '0')}`);
+            }
+        } else {
+            const contDur = document.querySelector('input[name="camp-duration-type"][value="CONTINUOUS"]');
+            if (contDur) contDur.checked = true;
+            if (typeof toggleEndDateUI === 'function') toggleEndDateUI(false);
+        }
+
+        hydrateCampaignLocationsFromTargeting(rawTargeting, (details.targeting?.locations || []).join(', '));
+        hydrateCampaignInterestsFromTargeting(rawTargeting);
+
+        switchAdPreviewTab('ad');
+        document.getElementById('campaign-modal').style.display = 'flex';
+        detectUserGeoContext();
+        populateWhatsAppNumbers();
+        validateWelcomeMessage();
+        validateCampaignCreativeFields();
+        validateBudgetField();
+        validateAgeRange();
+        validateLocationConflicts();
+        updateAdPreview();
+        if (selectedLocationData) {
+            setTimeout(() => {
+                initAudienceMap();
+                syncLeafletMapWithLocation(selectedLocationData);
+            }, 200);
+        }
+    } catch (err) {
+        alert('Could not open live campaign editor: ' + err.message);
+    }
 }
 
 function onDestinationChange(dest) {
@@ -2990,6 +3630,7 @@ function onBudgetChange(val, source = 'slider') {
     if (summaryBudget) summaryBudget.innerText = displayNum.toFixed(2);
     if (summaryGst) summaryGst.innerText = gst.toFixed(2);
     if (summaryTotal) summaryTotal.innerText = total.toFixed(2);
+    if (typeof validateBudgetField === 'function') validateBudgetField();
 }
 
 function enforceMinBudget() {
@@ -3079,6 +3720,94 @@ function renderAiVariations(variations) {
     });
 }
 
+function switchAdPreviewTab(tab) {
+    activeAdPreviewTab = tab === 'destination' ? 'destination' : 'ad';
+    const adBtn = document.getElementById('preview-tab-ad');
+    const destBtn = document.getElementById('preview-tab-dest');
+    const adCard = document.getElementById('preview-card-ad');
+    const destCard = document.getElementById('preview-card-dest');
+
+    if (adBtn) {
+        adBtn.style.background = activeAdPreviewTab === 'ad' ? '#2563eb' : 'transparent';
+        adBtn.style.color = activeAdPreviewTab === 'ad' ? '#ffffff' : 'var(--text-secondary)';
+    }
+    if (destBtn) {
+        destBtn.style.background = activeAdPreviewTab === 'destination' ? '#00a884' : 'transparent';
+        destBtn.style.color = activeAdPreviewTab === 'destination' ? '#ffffff' : 'var(--text-secondary)';
+    }
+    if (adCard) adCard.style.display = activeAdPreviewTab === 'ad' ? 'block' : 'none';
+    if (destCard) {
+        destCard.style.display = activeAdPreviewTab === 'destination' ? 'block' : 'none';
+        if (activeAdPreviewTab === 'destination') {
+            destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
+        }
+    }
+}
+
+function buildWhatsAppDestinationPreviewHtml() {
+    const pageName = (connectedPages && connectedPages[0]?.name) || appBrandName || 'Business Account';
+    const welcomeMsg = (document.getElementById('camp-welcome-message')?.value || '').trim() || 'Hi! Please let us know how we can help you.';
+    const prefilledMsg = (document.getElementById('camp-prefilled-message')?.value || '').trim() || 'Hello! Can I get more info on this?';
+    const headline = (document.getElementById('camp-headline')?.value || '').trim() || pageName;
+    const rawInputUrl = document.getElementById('camp-image-url')?.value || '';
+    const thumbUrl = uploadedAdImagePublicUrl || (!/\.(mp4|mov|m4v|webm)(\?|$)/i.test(rawInputUrl) ? rawInputUrl : '');
+
+    const thumbHtml = thumbUrl
+        ? `<img src="${escapeHtmlSafe(thumbUrl)}" alt="Ad" style="width: 40px; height: 40px; border-radius: 6px; object-fit: cover; flex-shrink: 0;">`
+        : `<div style="width: 40px; height: 40px; border-radius: 6px; background: #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0;">📣</div>`;
+
+    return `
+        <div style="background: #efeae2; color: #111b21; font-family: inherit; display: flex; flex-direction: column;">
+            <!-- WhatsApp Chat Header -->
+            <div style="background: #075e54; color: #ffffff; padding: 10px 12px; display: flex; align-items: center; gap: 10px;">
+                <img src="/icon-192.png?v=5" alt="${escapeHtmlSafe(pageName)}" style="width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: #fff; flex-shrink: 0;">
+                <div style="min-width: 0; flex: 1;">
+                    <div style="font-size: 0.88rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtmlSafe(pageName)}</div>
+                    <div style="font-size: 0.7rem; opacity: 0.85;">Business account</div>
+                </div>
+            </div>
+
+            <!-- Chat Body -->
+            <div style="padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 220px;">
+                <!-- Ad · View details mini card -->
+                <div style="align-self: flex-end; background: #d9fdd3; border-radius: 8px; padding: 7px 9px; max-width: 85%; box-shadow: 0 1px 2px rgba(0,0,0,0.08); display: flex; align-items: center; gap: 8px;">
+                    ${thumbHtml}
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.68rem; font-weight: 700; color: #059669;">Ad · View details</div>
+                        <div style="font-size: 0.78rem; font-weight: 600; color: #111b21; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;">${escapeHtmlSafe(headline)}</div>
+                    </div>
+                </div>
+
+                <!-- Automated Welcome Greeting Bubble -->
+                <div style="align-self: flex-start; background: #ffffff; border-radius: 8px; padding: 8px 11px; max-width: 85%; box-shadow: 0 1px 2px rgba(0,0,0,0.08);">
+                    <div style="font-size: 0.82rem; line-height: 1.4; color: #111b21; white-space: pre-wrap;">${escapeHtmlSafe(welcomeMsg)}</div>
+                    <div style="font-size: 0.65rem; color: #667781; margin-top: 4px; text-align: right;">Automated greeting</div>
+                </div>
+            </div>
+
+            <!-- Bottom WhatsApp Input Bar with Pre-filled Customer Message -->
+            <div style="background: #f0f2f5; padding: 8px 10px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #e2e8f0;">
+                <div style="flex: 1; background: #ffffff; border-radius: 20px; padding: 7px 12px; font-size: 0.8rem; color: #111b21; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid #e5e7eb;">
+                    ${escapeHtmlSafe(prefilledMsg)}
+                </div>
+                <div style="width: 32px; height: 32px; border-radius: 50%; background: #00a884; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 0.88rem; flex-shrink: 0;">➤</div>
+            </div>
+        </div>
+    `;
+}
+
+function openWaDestPreviewModal() {
+    const modal = document.getElementById('wa-dest-preview-modal');
+    const body = document.getElementById('wa-dest-preview-modal-body');
+    if (body) body.innerHTML = buildWhatsAppDestinationPreviewHtml();
+    if (modal) modal.style.display = 'flex';
+}
+
+function closeWaDestPreviewModal() {
+    const modal = document.getElementById('wa-dest-preview-modal');
+    if (modal) modal.style.display = 'none';
+}
+
 function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
     const headline = document.getElementById('camp-headline').value || `Chat with ${appBrandName}`;
@@ -3099,6 +3828,16 @@ function updateAdPreview() {
         } else {
             imgBox.innerHTML = `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`;
         }
+    }
+
+    const destCard = document.getElementById('preview-card-dest');
+    if (destCard && activeAdPreviewTab === 'destination') {
+        destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
+    }
+    const waModal = document.getElementById('wa-dest-preview-modal');
+    const waModalBody = document.getElementById('wa-dest-preview-modal-body');
+    if (waModal && waModal.style.display !== 'none' && waModalBody) {
+        waModalBody.innerHTML = buildWhatsAppDestinationPreviewHtml();
     }
 }
 
@@ -3256,6 +3995,11 @@ async function handleAdImageUpload(event) {
 }
 
 async function saveCampaignDraft() {
+    const { valid } = validateCampaignForm();
+    if (!valid) {
+        return;
+    }
+
     const name = document.getElementById('camp-name').value || 'New Meta Campaign';
     const primaryText = document.getElementById('camp-primary-text').value;
     const headline = document.getElementById('camp-headline').value;
@@ -3285,16 +4029,52 @@ async function saveCampaignDraft() {
     };
 
     if (selectedLocations.length > 0) {
-        targeting.geo_locations = {
-            custom_locations: selectedLocations.map(loc => ({
-                latitude: loc.lat,
-                longitude: loc.lon,
-                radius: loc.radiusKm,
-                distance_unit: 'kilometer'
-            }))
-        };
+        const countries = [];
+        const regions = [];
+        const cities = [];
+        const customLocations = [];
+
+        selectedLocations.forEach(loc => {
+            if (loc.type === 'country') {
+                const cc = String(loc.country_code || loc.metaKey || '').trim().toUpperCase();
+                if (cc && !countries.includes(cc)) countries.push(cc);
+            } else if (loc.type === 'region' && (loc.metaKey || loc.region_id)) {
+                regions.push({ key: String(loc.metaKey || loc.region_id) });
+            } else if (loc.type === 'city' && loc.metaKey) {
+                cities.push({
+                    key: String(loc.metaKey),
+                    radius: loc.radiusKm || 40,
+                    distance_unit: 'kilometer'
+                });
+            } else {
+                customLocations.push({
+                    latitude: loc.lat,
+                    longitude: loc.lon,
+                    radius: loc.radiusKm || 40,
+                    distance_unit: 'kilometer'
+                });
+            }
+        });
+
+        const geoLocs = {};
+        if (countries.length > 0) geoLocs.countries = countries;
+        if (regions.length > 0) geoLocs.regions = regions;
+        if (cities.length > 0) geoLocs.cities = cities;
+        if (customLocations.length > 0) geoLocs.custom_locations = customLocations;
+        targeting.geo_locations = Object.keys(geoLocs).length > 0 ? geoLocs : { countries: ['IN'] };
     } else {
         targeting.geo_locations = { countries: ['IN'] };
+    }
+
+    if (selectedInterestsList.length > 0) {
+        const spec = {};
+        selectedInterestsList.forEach(item => {
+            const rawType = String(item.type || 'interests').trim().toLowerCase();
+            const fieldKey = (rawType === 'adinterest' || !rawType) ? 'interests' : rawType;
+            if (!spec[fieldKey]) spec[fieldKey] = [];
+            spec[fieldKey].push({ id: String(item.id), name: item.name });
+        });
+        targeting.flexible_spec = [spec];
     }
 
     if (gender === 'MEN') targeting.genders = [1];
@@ -3344,6 +4124,9 @@ async function saveCampaignDraft() {
         return;
     }
 
+    const welcomeMessage = (document.getElementById('camp-welcome-message')?.value || '').trim();
+    const prefilledMessage = (document.getElementById('camp-prefilled-message')?.value || '').trim();
+
     const campaignPayload = {
         name,
         primaryText,
@@ -3358,6 +4141,8 @@ async function saveCampaignDraft() {
         videoId: uploadedAdVideoId,
         destinationType,
         whatsappPhoneNumber: cleanWaNumber,
+        welcomeMessage,
+        prefilledMessage,
         websiteUrl: websiteUrl,
         placements,
         dailyBudget,
@@ -3371,26 +4156,64 @@ async function saveCampaignDraft() {
         pageId: selectedPage,
         instagramActorId,
         locations: locationsInput,
+        locationDetails: selectedLocations.map(l => ({ ...l })),
         gender,
         targeting
     };
 
+    const saveBtn = document.getElementById('camp-save-draft-btn');
+    const prevBtnText = saveBtn ? saveBtn.innerText : '💾 Save Draft';
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerText = 'Saving...';
+    }
+
     try {
-        const res = await fetch('/api/ads/campaigns/draft', {
-            method: 'POST',
+        const isLiveEdit = Boolean(editingLiveCampaignId);
+        const isDraftEdit = Boolean(editingCampaignDraftId);
+        let endpoint = '/api/ads/campaigns/draft';
+        let method = 'POST';
+
+        if (isLiveEdit) {
+            endpoint = `/api/ads/campaigns/${encodeURIComponent(editingLiveCampaignId)}/live`;
+            method = 'PUT';
+            if (window._editingLiveMetaRefs) {
+                campaignPayload.adSetId = window._editingLiveMetaRefs.adSetId;
+                campaignPayload.adId = window._editingLiveMetaRefs.adId;
+                campaignPayload.pageId = window._editingLiveMetaRefs.pageId || campaignPayload.pageId;
+            }
+        } else if (isDraftEdit) {
+            endpoint = `/api/ads/campaigns/${encodeURIComponent(editingCampaignDraftId)}`;
+            method = 'PUT';
+        }
+
+        const res = await fetch(endpoint, {
+            method,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(campaignPayload)
         });
         const data = await res.json();
         if (data.success) {
+            editingCampaignDraftId = null;
+            editingLiveCampaignId = null;
+            window._editingLiveMetaRefs = null;
             closeCampaignModal();
             fetchAdCampaigns();
-            alert('Campaign draft saved successfully! Remember to review and click "Approve" before publishing.');
+            alert(isLiveEdit
+                ? 'Live Meta campaign updated successfully!'
+                : (isDraftEdit
+                    ? 'Campaign draft updated successfully! Remember to review and click "Approve" before publishing.'
+                    : 'Campaign draft saved successfully! Remember to review and click "Approve" before publishing.'));
         } else {
-            alert('Failed to save draft: ' + data.error);
+            alert('Failed to save campaign: ' + data.error);
         }
     } catch (err) {
-        alert('Error saving draft: ' + err.message);
+        alert('Error saving campaign: ' + err.message);
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerText = prevBtnText;
+        }
     }
 }
 
@@ -3589,8 +4412,17 @@ async function viewCampaignDetails(id) {
         const ints = Array.isArray(t.interests) && t.interests.length ? t.interests.join(', ') : 'All / Advantage+';
         const startStr = camp.startTime ? new Date(camp.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Immediately';
 
+        const waConvHtml = (camp.welcomeMessage || camp.prefilledMessage) ? `
+            <div style="border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); padding: 12px; margin-bottom: 12px;">
+                <div style="font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #059669; margin-bottom: 8px;">💬 WhatsApp Conversations</div>
+                ${camp.welcomeMessage ? `<div style="font-size: 0.82rem; margin-bottom: 6px;"><strong>Welcome Message:</strong> ${escapeHtmlSafe(camp.welcomeMessage)}</div>` : ''}
+                ${camp.prefilledMessage ? `<div style="font-size: 0.82rem;"><strong>Pre-filled Customer Message:</strong> ${escapeHtmlSafe(camp.prefilledMessage)}</div>` : ''}
+            </div>
+        ` : '';
+
         bodyEl.innerHTML = `
             ${adsHtml}
+            ${waConvHtml}
             <div style="border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); padding: 12px;">
                 <div style="font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px;">What You Are Running</div>
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; font-size: 0.82rem;">
@@ -4405,6 +5237,30 @@ window.pauseAllAiProfiles = pauseAllAiProfiles;
 window.deleteAiProfile = deleteAiProfile;
 let selectedInterestsList = [];
 let interestSearchTimer = null;
+let lastTargetingSuggestions = [];
+
+function formatTargetingTypeLabel(rawType) {
+    const t = String(rawType || 'interests').trim().toLowerCase();
+    const labels = {
+        work_positions: 'JOB TITLE',
+        work_employers: 'EMPLOYER',
+        industries: 'INDUSTRY',
+        education_statuses: 'EDUCATION',
+        education_majors: 'EDUCATION',
+        education_schools: 'EDUCATION',
+        behaviors: 'BEHAVIOUR',
+        life_events: 'LIFE EVENT',
+        family_statuses: 'DEMOGRAPHICS',
+        relationship_statuses: 'DEMOGRAPHICS',
+        income: 'DEMOGRAPHICS',
+        net_worth: 'DEMOGRAPHICS',
+        home_ownership: 'DEMOGRAPHICS',
+        demographics: 'DEMOGRAPHICS',
+        interests: 'INTEREST',
+        adinterest: 'INTEREST'
+    };
+    return labels[t] || t.replace(/_/g, ' ').toUpperCase();
+}
 
 function renderSelectedInterests() {
     const chipsEl = document.getElementById('selected-interests-chips');
@@ -4415,22 +5271,95 @@ function renderSelectedInterests() {
     if (!chipsEl) return;
     chipsEl.innerHTML = '';
     selectedInterestsList.forEach(item => {
+        const badgeLabel = formatTargetingTypeLabel(item.type);
+        const pathText = Array.isArray(item.path) ? item.path.join(' > ') : (item.path || '');
         const chip = document.createElement('span');
+        chip.title = pathText || badgeLabel;
         chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:4px 10px;border-radius:16px;font-size:0.78rem;font-weight:600;';
-        chip.innerHTML = `${item.name} <button type="button" onclick="removeSelectedInterest('${String(item.id).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#1d4ed8;cursor:pointer;font-weight:700;font-size:0.9rem;padding:0;line-height:1;">×</button>`;
+        chip.innerHTML = `<span style="font-size:0.65rem;background:#dbeafe;color:#1e40af;padding:1px 6px;border-radius:999px;font-weight:700;">${escapeHtmlSafe(badgeLabel)}</span><span>${escapeHtmlSafe(item.name)}</span><button type="button" onclick="removeSelectedInterest('${String(item.id).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#1d4ed8;cursor:pointer;font-weight:700;font-size:0.9rem;padding:0;line-height:1;">×</button>`;
         chipsEl.appendChild(chip);
     });
 }
 
-function addSelectedInterest(id, name) {
-    if (!selectedInterestsList.some(i => String(i.id) === String(id))) {
-        selectedInterestsList.push({ id, name });
+function addSelectedInterest(idOrObj, name, type, path) {
+    const item = (typeof idOrObj === 'object' && idOrObj !== null)
+        ? idOrObj
+        : { id: idOrObj, name, type: type || 'interests', path: path || [] };
+    if (!item || !item.id) return;
+    const normType = String(item.type || 'interests').trim().toLowerCase() === 'adinterest'
+        ? 'interests'
+        : String(item.type || 'interests').trim().toLowerCase();
+
+    if (!selectedInterestsList.some(i => String(i.id) === String(item.id) && String(i.type || 'interests') === normType)) {
+        selectedInterestsList.push({
+            id: item.id,
+            name: item.name,
+            type: normType,
+            path: item.path || [],
+            audience_size_upper_bound: item.audience_size_upper_bound || null
+        });
         renderSelectedInterests();
     }
     const input = document.getElementById('camp-interest-search');
     const dropdown = document.getElementById('interest-suggestions-dropdown');
     if (input) input.value = '';
     if (dropdown) dropdown.style.display = 'none';
+}
+
+function selectDetailedTargetingByIndex(idx) {
+    const item = lastTargetingSuggestions[idx];
+    if (item) addSelectedInterest(item);
+}
+
+function renderDetailedTargetingDropdown(items, emptyMessage = 'No matching targeting options found') {
+    const dropdown = document.getElementById('interest-suggestions-dropdown');
+    if (!dropdown) return;
+    lastTargetingSuggestions = Array.isArray(items) ? items.slice(0, 40) : [];
+
+    if (lastTargetingSuggestions.length === 0) {
+        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">${escapeHtmlSafe(emptyMessage)}</div>`;
+        dropdown.style.display = 'block';
+        return;
+    }
+
+    dropdown.innerHTML = lastTargetingSuggestions.map((item, idx) => {
+        const badgeLabel = formatTargetingTypeLabel(item.type);
+        const pathText = Array.isArray(item.path) ? item.path.join(' > ') : (item.path || '');
+        const sizeText = item.audience_size_upper_bound ? `Size: ~${Number(item.audience_size_upper_bound).toLocaleString()}` : '';
+        return `<div onclick="selectDetailedTargetingByIndex(${idx})" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:0.84rem;" onmouseover="this.style.background='var(--bg-primary)'" onmouseout="this.style.background='transparent'">
+            <div style="min-width:0;">
+                <div style="font-weight:600;color:var(--text-primary);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span>${escapeHtmlSafe(item.name)}</span>
+                    <span style="font-size:0.65rem;background:#e0e7ff;color:#3730a3;padding:2px 6px;border-radius:4px;font-weight:700;">${escapeHtmlSafe(badgeLabel)}</span>
+                </div>
+                ${pathText ? `<div style="font-size:0.72rem;color:var(--text-secondary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlSafe(pathText)}</div>` : ''}
+            </div>
+            ${sizeText ? `<span style="font-size:0.72rem;color:var(--text-secondary);white-space:nowrap;">${escapeHtmlSafe(sizeText)}</span>` : ''}
+        </div>`;
+    }).join('');
+    dropdown.style.display = 'block';
+}
+
+async function browseMetaTargeting() {
+    const dropdown = document.getElementById('interest-suggestions-dropdown');
+    const btn = document.getElementById('camp-targeting-browse-btn');
+    if (btn) { btn.disabled = true; btn.innerText = 'Loading...'; }
+    try {
+        const adAccountId = connectedAdAccounts[0]?.id || '';
+        const params = new URLSearchParams();
+        if (adAccountId) params.set('adAccountId', adAccountId);
+        const res = await fetch(`/api/ads/targeting/browse?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to browse targeting');
+        renderDetailedTargetingDropdown(data.data || [], 'No targeting categories returned for this ad account');
+    } catch (err) {
+        if (dropdown) {
+            dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:#ef4444;">${escapeHtmlSafe(err.message)}</div>`;
+            dropdown.style.display = 'block';
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Browse'; }
+    }
 }
 
 function removeSelectedInterest(id) {
@@ -4453,24 +5382,13 @@ function removeSelectedInterest(id) {
             }
             interestSearchTimer = setTimeout(async () => {
                 try {
-                    const res = await fetch(`/api/ads/targeting/search?type=adinterest&q=${encodeURIComponent(q)}`);
+                    const adAccountId = connectedAdAccounts[0]?.id || '';
+                    const params = new URLSearchParams({ type: 'detailed', q });
+                    if (adAccountId) params.set('adAccountId', adAccountId);
+                    const res = await fetch(`/api/ads/targeting/search?${params.toString()}`);
                     const data = await res.json();
                     const items = data.data || [];
-                    if (items.length === 0) {
-                        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">No Meta interests found for "${q}"</div>`;
-                        dropdown.style.display = 'block';
-                        return;
-                    }
-                    dropdown.innerHTML = items.slice(0, 10).map(item => {
-                        const safeId = String(item.id).replace(/'/g, "\\'");
-                        const safeName = String(item.name).replace(/'/g, "\\'");
-                        const sizeText = item.audience_size_upper_bound ? `Size: ~${Number(item.audience_size_upper_bound).toLocaleString()}` : '';
-                        return `<div onclick="addSelectedInterest('${safeId}', '${safeName}')" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;font-size:0.84rem;" onmouseover="this.style.background='var(--bg-primary)'" onmouseout="this.style.background='transparent'">
-                            <span style="font-weight:600;">${item.name}</span>
-                            <span style="font-size:0.72rem;color:var(--text-secondary);">${sizeText}</span>
-                        </div>`;
-                    }).join('');
-                    dropdown.style.display = 'block';
+                    renderDetailedTargetingDropdown(items, `No demographics, interests or behaviours found for "${q}"`);
                 } catch (err) {
                     dropdown.style.display = 'none';
                 }
@@ -4478,7 +5396,7 @@ function removeSelectedInterest(id) {
         });
 
         document.addEventListener('click', (e) => {
-            if (!e.target.closest('#camp-interest-search') && !e.target.closest('#interest-suggestions-dropdown')) {
+            if (!e.target.closest('#camp-interest-search') && !e.target.closest('#interest-suggestions-dropdown') && !e.target.closest('#camp-targeting-browse-btn')) {
                 dropdown.style.display = 'none';
             }
         });
@@ -4493,6 +5411,8 @@ function removeSelectedInterest(id) {
 window.focusLocationOnMap = focusLocationOnMap;
 window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
+window.selectDetailedTargetingByIndex = selectDetailedTargetingByIndex;
+window.browseMetaTargeting = browseMetaTargeting;
 window.removeSelectedInterest = removeSelectedInterest;
 window.toggleLocationScope = toggleLocationScope;
 window.useCurrentLocationForAd = useCurrentLocationForAd;
@@ -5430,6 +6350,14 @@ window.fetchAdCampaigns = fetchAdCampaigns;
 window.fetchConnectedAccounts = fetchConnectedAccounts;
 window.openNewCampaignModal = openNewCampaignModal;
 window.closeCampaignModal = closeCampaignModal;
+window.editCampaignDraft = editCampaignDraft;
+window.editLiveCampaign = editLiveCampaign;
+window.validateWelcomeMessage = validateWelcomeMessage;
+window.validateCampaignCreativeFields = validateCampaignCreativeFields;
+window.validateBudgetField = validateBudgetField;
+window.validateAgeRange = validateAgeRange;
+window.validateLocationConflicts = validateLocationConflicts;
+window.validateCampaignForm = validateCampaignForm;
 window.approveCampaign = approveCampaign;
 window.deleteCampaignDraft = deleteCampaignDraft;
 window.publishCampaign = publishCampaign;
@@ -6869,6 +7797,10 @@ window.confirmSendVoiceRecording = confirmSendVoiceRecording;
 window.requestAppNotifications = requestAppNotifications;
 window.closeAdPreviewModal = closeAdPreviewModal;
 window.viewCampaignDetails = viewCampaignDetails;
+window.openAdPreviewModal = viewCampaignDetails;
+window.switchAdPreviewTab = switchAdPreviewTab;
+window.openWaDestPreviewModal = openWaDestPreviewModal;
+window.closeWaDestPreviewModal = closeWaDestPreviewModal;
 window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;
 window.toggleAi = toggleAi;

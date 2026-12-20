@@ -689,6 +689,11 @@
                     <button type="button" onclick="closeCampaignModal()" class="panel-top-close-btn" style="top: 0; right: 0;" title="Close Campaign Builder">✕</button>
                 </div>
 
+                <!-- Live Meta Edit Banner -->
+                <div id="camp-live-edit-banner" style="display: none; margin-bottom: 1rem; padding: 10px 14px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 0.82rem; font-weight: 600;">
+                    📡 Editing Live Meta Campaign — Objective &amp; Destination are locked by Meta. You can update Name, Daily Budget, Targeting, Schedule End, and Ad Creative.
+                </div>
+
                 <!-- 1. Basics & AI Generation -->
                 <div style="margin-bottom: 1.25rem; background: var(--bg-primary); padding: 1rem; border-radius: 10px; border: 1px solid var(--border-color);">
                     <h4 style="margin: 0 0 0.75rem 0; font-size: 0.98rem; font-weight: 700;">1. AI Copy & Creative Generator</h4>
@@ -718,16 +723,28 @@
                     <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;">
                         <div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Primary Text</label>
-                                <textarea id="camp-primary-text" rows="3" placeholder="Primary text shown above ad..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()"></textarea>
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <label style="font-size: 0.8rem; font-weight: 600;">Primary Text</label>
+                                    <span id="camp-primary-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">0 / 2200</span>
+                                </div>
+                                <textarea id="camp-primary-text" rows="3" placeholder="Primary text shown above ad..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();"></textarea>
+                                <div id="camp-primary-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Headline</label>
-                                <input type="text" id="camp-headline" placeholder="Short catchphrase..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <label style="font-size: 0.8rem; font-weight: 600;">Headline</label>
+                                    <span id="camp-headline-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">0 / 255 (40 rec.)</span>
+                                </div>
+                                <input type="text" id="camp-headline" placeholder="Short catchphrase..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();">
+                                <div id="camp-headline-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Description / Subtitle</label>
-                                <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <label style="font-size: 0.8rem; font-weight: 600;">Description / Subtitle</label>
+                                    <span id="camp-description-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">0 / 255 (30 rec.)</span>
+                                </div>
+                                <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();">
+                                <div id="camp-description-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
                                 <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Ad Media — Image or Video (MP4 / MOV)</label>
@@ -739,8 +756,14 @@
 
                         <!-- Live Meta Ad Mockup Preview -->
                         <div style="min-width: 0;">
-                            <div style="font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-secondary);">Live Facebook & Instagram Ad Preview</div>
-                            <div style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
+                                <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Live Preview</div>
+                                <div style="display: inline-flex; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 7px; padding: 2px; gap: 2px;">
+                                    <button type="button" id="preview-tab-ad" onclick="switchAdPreviewTab('ad')" style="padding: 3px 10px; font-size: 0.74rem; font-weight: 700; border: none; border-radius: 5px; cursor: pointer; background: #2563eb; color: #ffffff;">Ad</button>
+                                    <button type="button" id="preview-tab-dest" onclick="switchAdPreviewTab('destination')" style="padding: 3px 10px; font-size: 0.74rem; font-weight: 700; border: none; border-radius: 5px; cursor: pointer; background: transparent; color: var(--text-secondary);">Destination</button>
+                                </div>
+                            </div>
+                            <div id="preview-card-ad" style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
                                 <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
                                     <div style="width: 32px; height: 32px; border-radius: 50%; background: #3b82f6; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.8rem; flex-shrink: 0;">O</div>
                                     <div style="min-width: 0;">
@@ -761,6 +784,7 @@
                                     <button style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
                                 </div>
                             </div>
+                            <div id="preview-card-dest" style="display: none; border: 1px solid #d1d5db; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,0.08);"></div>
                         </div>
                     </div>
                 </div>
@@ -822,6 +846,33 @@
                         </div>
                         <div style="margin-top: 8px; font-size: 0.73rem; color: var(--text-secondary); display: flex; align-items: center; gap: 6px;">
                             <span>💡</span> <span>Include country code (e.g. <strong>+91</strong> for India followed by your 10-digit number).</span>
+                        </div>
+
+                        <!-- Click-to-WhatsApp Conversations (Welcome & Pre-filled Customer Message) -->
+                        <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                                <div>
+                                    <div style="font-size: 0.84rem; font-weight: 700; color: var(--text-primary);">💬 Conversations (After User Taps Ad)</div>
+                                    <div style="font-size: 0.72rem; color: var(--text-secondary);">Customize the automated greeting &amp; pre-filled customer message inside WhatsApp.</div>
+                                </div>
+                                <button type="button" onclick="openWaDestPreviewModal()" style="background: rgba(37, 211, 102, 0.14); color: #059669; border: 1px solid rgba(37, 211, 102, 0.4); border-radius: 7px; padding: 5px 10px; font-size: 0.76rem; font-weight: 700; cursor: pointer; white-space: nowrap;">👁️ Preview</button>
+                            </div>
+                            <div style="margin-bottom: 8px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <label for="camp-welcome-message" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Welcome Message</label>
+                                    <span id="camp-welcome-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">42 / 300</span>
+                                </div>
+                                <textarea id="camp-welcome-message" rows="2" oninput="validateWelcomeMessage(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">Hi! Please let us know how we can help you.</textarea>
+                                <div id="camp-welcome-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;">⚠️ Welcome message cannot exceed 300 characters (Meta API limit).</div>
+                            </div>
+                            <div>
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                    <label for="camp-prefilled-message" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Pre-filled Customer Message</label>
+                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">34 / 300</span>
+                                </div>
+                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="validateCampaignCreativeFields(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                                <div id="camp-prefilled-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
+                            </div>
                         </div>
                     </div>
 
@@ -946,6 +997,7 @@
                         <div id="budget-min-info" style="margin-top: 8px; font-size: 0.75rem; color: #6b7280; display: flex; align-items: center; gap: 4px;">
                             ℹ️ ₹94.00 is Meta's minimum daily budget for your ad account.
                         </div>
+                        <div id="camp-budget-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
 
                         <!-- Meta Payment Summary with Estimated GST breakdown -->
                         <div style="margin-top: 1rem; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 6px;">
@@ -998,16 +1050,17 @@
                                     <label style="font-size: 0.7rem; color: var(--text-secondary);">Min Age</label>
                                     <input type="number" id="camp-age-min" value="21" min="18" max="65" 
                                            style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;"
-                                           oninput="document.getElementById('age-min-display').innerText = this.value;">
+                                           oninput="document.getElementById('age-min-display').innerText = this.value; validateAgeRange();">
                                 </div>
                                 <span style="margin-top: 14px; font-weight: bold; color: var(--text-secondary);">-</span>
                                 <div style="flex: 1;">
                                     <label style="font-size: 0.7rem; color: var(--text-secondary);">Max Age</label>
                                     <input type="number" id="camp-age-max" value="65" min="18" max="65" 
                                            style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;"
-                                           oninput="document.getElementById('age-max-display').innerText = this.value == 65 ? '65+' : this.value;">
+                                           oninput="document.getElementById('age-max-display').innerText = this.value == 65 ? '65+' : this.value; validateAgeRange();">
                                 </div>
                             </div>
+                            <div id="camp-age-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 6px;"></div>
                         </div>
 
                         <!-- Locations with Live Meta Autocomplete & Interactive Radius Map -->
@@ -1043,8 +1096,9 @@
 
                             <!-- Selected Locations Badges -->
                             <div id="selected-locations-container" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;"></div>
+                            <div id="camp-location-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #d97706; background: #fffbeb; border: 1px solid #fde68a; padding: 6px 10px; border-radius: 6px; margin-bottom: 8px;"></div>
                             <div id="no-location-msg" style="font-size: 0.8rem; color: var(--text-secondary); padding: 4px 0;">
-                                ℹ️ No specific location pinned yet (defaults to all India). Type in the search box above to pin any town, city, or district.
+                                ℹ️ No specific location pinned yet (defaults to all India). Type in the search box above to search for any state, city, town, or country.
                             </div>
 
                             <!-- Interactive Leaflet Map for Location & Radius Control -->
@@ -1057,7 +1111,7 @@
                                 </div>
 
                                 <!-- Radius Range Slider -->
-                                <div style="padding: 10px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color); display: flex; align-items: center; gap: 14px;">
+                                <div id="map-radius-bar" style="padding: 10px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color); display: flex; align-items: center; gap: 14px;">
                                     <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary); min-width: 60px;">
                                         <span id="radius-val-display">40</span> km
                                     </div>
@@ -1066,20 +1120,29 @@
                                            oninput="updateAudienceRadius(this.value)">
                                     <span style="font-size: 0.75rem; color: var(--text-secondary);">Radius: 5km - 80km</span>
                                 </div>
+                                <div id="map-whole-region-bar" style="display: none; padding: 10px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color); font-size: 0.85rem; font-weight: 600; color: #2563eb; align-items: center; gap: 8px;">
+                                    🗺️ Targeting Entire State / Country — no radius limit
+                                </div>
                             </div>
                             <input type="hidden" id="camp-locations" value="India">
                         </div>
 
-                        <!-- Interest Targeting -->
+                        <!-- Interest & Detailed Targeting -->
                         <div style="position: relative;">
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Interests & Demographics)</label>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Demographics, Interests & Behaviours)</label>
                             <div id="selected-interests-chips" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;"></div>
-                            <input type="text" id="camp-interest-search" placeholder="Search Meta interests..." autocomplete="off" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
+                            <div style="display: flex; gap: 8px; align-items: center;">
+                                <input type="text" id="camp-interest-search" placeholder="Add demographics, interests or behaviours..." autocomplete="off" style="flex: 1; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
+                                <button type="button" id="camp-targeting-browse-btn" onclick="browseMetaTargeting()" style="padding: 8px 14px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.82rem; font-weight: 600; cursor: pointer; white-space: nowrap;">Browse</button>
+                            </div>
                             <input type="hidden" id="camp-interests" value="">
-                            <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); max-height: 220px; overflow-y: auto; margin-top: 4px;"></div>
+                            <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); max-height: 260px; overflow-y: auto; margin-top: 4px;"></div>
                         </div>
                     </div>
                 </div>
+
+                <!-- Form Error Summary Banner -->
+                <div id="camp-form-error-banner" style="display: none; margin-bottom: 0.75rem; padding: 8px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; font-size: 0.8rem; font-weight: 600;"></div>
 
                 <!-- Actions: Save Draft vs Approval Warning -->
                 <div class="campaign-modal-footer" style="border-top: 1px solid var(--border-color); padding-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
@@ -1088,7 +1151,7 @@
                     </div>
                     <div class="campaign-modal-footer-btns" style="display: flex; gap: 10px; align-items: center;">
                         <button type="button" onclick="closeCampaignModal()" class="btn-cancel" style="padding: 8px 16px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-weight: 600; cursor: pointer;">Cancel</button>
-                        <button type="button" onclick="saveCampaignDraft()" class="primary-btn" style="background: #10b981; color: #ffffff; border: none; border-radius: 8px; padding: 8px 20px; font-weight: 700; cursor: pointer;">💾 Save Draft</button>
+                        <button type="button" id="camp-save-draft-btn" onclick="saveCampaignDraft()" class="primary-btn" style="background: #10b981; color: #ffffff; border: none; border-radius: 8px; padding: 8px 20px; font-weight: 700; cursor: pointer;">💾 Save Draft</button>
                     </div>
                 </div>
             </div>
@@ -1807,6 +1870,17 @@
         });
     </script>
 
+    <!-- WhatsApp Destination Preview Modal -->
+    <div id="wa-dest-preview-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10002; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeWaDestPreviewModal()">
+        <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 14px; width: 100%; max-width: 400px; overflow: hidden; box-shadow: 0 24px 48px rgba(0,0,0,0.35);">
+            <div style="padding: 0.85rem 1.1rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0; font-size: 0.96rem; font-weight: 700;">💬 WhatsApp Destination Preview</h3>
+                <button type="button" onclick="closeWaDestPreviewModal()" style="background: transparent; border: none; color: var(--text-secondary); font-size: 1.2rem; cursor: pointer; padding: 2px 6px;">✕</button>
+            </div>
+            <div id="wa-dest-preview-modal-body" style="padding: 0;"></div>
+        </div>
+    </div>
+
     <!-- Campaign Ad Poster & Details Modal -->
     <div id="ad-preview-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10000; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeAdPreviewModal()">
         <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 14px; width: 100%; max-width: 640px; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 48px rgba(0,0,0,0.35); overflow: hidden;">
@@ -2141,7 +2215,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=71"></script>
+    <script src="app.js?v=75"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

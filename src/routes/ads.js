@@ -145,7 +145,7 @@ router.get('/my-location', async (req, res) => {
  */
 router.get('/targeting/search', async (req, res) => {
   try {
-    const { type = 'adinterest', q, country_code, region } = req.query;
+    const { type = 'adinterest', q, country_code, region, adAccountId } = req.query;
     if (!q) return res.json({ data: [] });
 
     let resolvedCountry = String(country_code || '').trim().toUpperCase();
@@ -161,9 +161,22 @@ router.get('/targeting/search', async (req, res) => {
 
     const results = await metaAdsService.searchTargeting(type, q, {
       countryCode: resolvedCountry === 'ALL' ? '' : resolvedCountry,
-      regionName: resolvedRegion
+      regionName: resolvedRegion,
+      adAccountId: String(adAccountId || '').trim()
     });
     res.json({ data: results, detectedCountry: resolvedCountry, detectedRegion: resolvedRegion });
+  } catch (err) {
+    res.status(500).json({ error: err.response?.data?.error?.message || err.message });
+  }
+});
+
+/**
+ * 2b. Browse Meta Detailed Targeting Tree
+ */
+router.get('/targeting/browse', async (req, res) => {
+  try {
+    const results = await metaAdsService.browseTargeting(req.query.adAccountId || '');
+    res.json({ data: results });
   } catch (err) {
     res.status(500).json({ error: err.response?.data?.error?.message || err.message });
   }
@@ -431,6 +444,38 @@ router.post('/campaigns/draft', async (req, res) => {
   }
 });
 
+function invalidateAdsCache() {
+  // Live campaigns are queried directly from Meta; placeholder for future cache invalidation hooks.
+}
+
+router.put('/campaigns/:id/live', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await metaAdsService.updateLiveCampaign(id, req.body || {});
+
+    try {
+      const snap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', String(id)).get();
+      if (!snap.empty) {
+        const syncPayload = {
+          ...(req.body || {}),
+          updated_at: new Date().toISOString()
+        };
+        delete syncPayload.adSetId;
+        delete syncPayload.adId;
+        await Promise.all(snap.docs.map(doc => doc.ref.update(syncPayload)));
+      }
+    } catch (syncErr) {
+      console.warn('[Meta Ads] Firestore sync warning on live update:', syncErr.message);
+    }
+
+    invalidateAdsCache();
+    res.json({ success: true, ...result });
+  } catch (err) {
+    const metaErr = err.response?.data?.error;
+    res.status(500).json({ error: metaErr?.error_user_msg || metaErr?.message || err.message });
+  }
+});
+
 router.put('/campaigns/:id', async (req, res) => {
   try {
     const { id } = req.params;
@@ -482,12 +527,19 @@ router.post('/campaigns/:id/approve', async (req, res) => {
  * 7. Publish Campaign to Meta Marketing API
  */
 router.post('/campaigns/:id/publish', async (req, res) => {
+  let createdMetaCampaignId = null;
   try {
     const { id } = req.params;
     const campDoc = await db.collection('ad_campaigns').doc(id).get();
     if (!campDoc.exists) return res.status(404).json({ error: 'Campaign draft not found' });
 
     const c = campDoc.data();
+
+    if (c.published && c.meta_campaign_id) {
+      return res.status(400).json({
+        error: `Campaign is already published to Meta (ID: ${c.meta_campaign_id}).`
+      });
+    }
 
     if (!c.approved) {
       return res.status(400).json({
@@ -526,6 +578,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       objective: metaObjective,
       status: 'PAUSED'
     });
+    createdMetaCampaignId = metaCamp?.id || null;
 
     // Step 2: Create Meta Ad Set
     const dailyBudgetCents = Math.round(Number(c.dailyBudget || 500) * 100);
@@ -569,7 +622,9 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       callToActionType: c.callToActionType || (c.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
       whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       websiteUrl: c.websiteUrl,
-      leadGenFormId: c.leadGenFormId
+      leadGenFormId: c.leadGenFormId,
+      welcomeMessage: c.welcomeMessage || '',
+      prefilledMessage: c.prefilledMessage || ''
     });
 
     // Step 4: Create Meta Ad
@@ -599,6 +654,10 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       metaAdId: metaAd.id
     });
   } catch (err) {
+    if (createdMetaCampaignId) {
+      console.warn(`[Meta Ads] Rolling back orphan Meta campaign ${createdMetaCampaignId} after publish failure...`);
+      await metaAdsService.deleteCampaign(createdMetaCampaignId).catch(() => {});
+    }
     const metaErr = err.response?.data?.error;
     const errorDetails = metaErr?.error_user_msg || metaErr?.message || err.message;
     console.error('Meta Publish Error:', metaErr || err.message);
@@ -778,6 +837,8 @@ router.get('/campaigns/:id/details', async (req, res) => {
       status: liveDetails?.status || stored?.status || 'DRAFT',
       objective: liveDetails?.objective || stored?.destinationType || 'META_CAMPAIGN',
       dailyBudget: liveDetails?.dailyBudget || stored?.dailyBudget || stored?.budget || 0,
+      welcomeMessage: stored?.welcomeMessage || '',
+      prefilledMessage: stored?.prefilledMessage || '',
       createdTime: liveDetails?.createdTime || stored?.created_at || null,
       startTime: liveDetails?.startTime || stored?.startDate || null,
       stopTime: liveDetails?.stopTime || stored?.endDate || null,
