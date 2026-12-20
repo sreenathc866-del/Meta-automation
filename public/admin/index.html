@@ -752,6 +752,15 @@
                                 <div id="camp-media-upload-status" style="display: none; font-size: 0.74rem; font-weight: 600; color: #2563eb; margin-bottom: 4px;"></div>
                                 <input type="text" id="camp-image-url" placeholder="Or paste public image/video URL..." style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
                             </div>
+                            <div style="padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface);">
+                                <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600; color: var(--text-primary);">
+                                    <input type="checkbox" id="camp-advantage-music" onchange="updateAdPreview()" style="margin-top: 2px; accent-color: #2563eb;">
+                                    <span>
+                                        🎵 Advantage+ Creative · Auto-Add Music (Reels &amp; Stories)
+                                        <span style="display: block; font-size: 0.71rem; font-weight: 400; color: var(--text-secondary); margin-top: 2px;">Meta automatically selects licensed audio for Reels/Stories. (Picking a specific song from Meta's Sound Collection is only available inside Meta Ads Manager.)</span>
+                                    </span>
+                                </label>
+                            </div>
                         </div>
 
                         <!-- Live Meta Ad Mockup Preview -->
@@ -764,25 +773,36 @@
                                 </div>
                             </div>
                             <div id="preview-card-ad" style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                                <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
-                                    <div style="width: 32px; height: 32px; border-radius: 50%; background: #3b82f6; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.8rem; flex-shrink: 0;">O</div>
-                                    <div style="min-width: 0;">
-                                        <div id="preview-brand-name" style="font-weight: 600; font-size: 0.85rem;">Your Brand</div>
-                                        <div style="font-size: 0.7rem; color: #6b7280;">Sponsored • 🌐</div>
+                                <div id="preview-placement-bar" style="display: flex; gap: 4px; padding: 6px 8px; background: #f8fafc; border-bottom: 1px solid #e5e7eb; overflow-x: auto;">
+                                    <button type="button" id="preview-place-fb_feed" onclick="switchAdPlacementPreview('fb_feed')" style="flex: 1; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; border: 1px solid #2563eb; border-radius: 6px; cursor: pointer; background: #2563eb; color: #ffffff; white-space: nowrap;">FB Feed</button>
+                                    <button type="button" id="preview-place-ig_feed" onclick="switchAdPlacementPreview('ig_feed')" style="flex: 1; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; background: #ffffff; color: #475569; white-space: nowrap;">IG Feed</button>
+                                    <button type="button" id="preview-place-stories" onclick="switchAdPlacementPreview('stories')" style="flex: 1; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; background: #ffffff; color: #475569; white-space: nowrap;">Stories</button>
+                                    <button type="button" id="preview-place-reels" onclick="switchAdPlacementPreview('reels')" style="flex: 1; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; background: #ffffff; color: #475569; white-space: nowrap;">Reels</button>
+                                </div>
+                                <div id="preview-placement-fb">
+                                    <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
+                                        <img src="/icon-192.png?v=5" alt="Brand" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid #e5e7eb;">
+                                        <div style="min-width: 0;">
+                                            <div id="preview-brand-name" style="font-weight: 600; font-size: 0.85rem;">Your Brand</div>
+                                            <div style="font-size: 0.7rem; color: #6b7280;">Sponsored • 🌐</div>
+                                        </div>
+                                    </div>
+                                    <div id="preview-primary-text" style="padding: 10px 12px; font-size: 0.85rem; line-height: 1.4; word-break: break-word;">Transform your clinic with state-of-the-art VR rehabilitation.</div>
+                                    <div id="preview-image-box" style="width: 100%; min-height: 180px; max-height: 420px; background: #f3f4f6; display: flex; align-items: center; justify-content: center; overflow: hidden;">
+                                        <span style="color: #9ca3af; font-size: 0.85rem;">Ad Creative Image</span>
+                                    </div>
+                                    <div style="padding: 10px 12px; background: #f9fafb; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid #f3f4f6;">
+                                        <div style="flex: 1; min-width: 0; overflow: hidden;">
+                                            <div id="preview-destination-label" style="display: none;"></div>
+                                            <div id="preview-headline" style="font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chat with us on WhatsApp</div>
+                                            <div id="preview-desc" style="font-size: 0.75rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Instant responses on WhatsApp</div>
+                                        </div>
+                                        <button type="button" id="preview-cta-btn-fb" style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
                                     </div>
                                 </div>
-                                <div id="preview-primary-text" style="padding: 10px 12px; font-size: 0.85rem; line-height: 1.4; word-break: break-word;">Transform your clinic with state-of-the-art VR rehabilitation.</div>
-                                <div id="preview-image-box" style="width: 100%; min-height: 180px; max-height: 420px; background: #f3f4f6; display: flex; align-items: center; justify-content: center; overflow: hidden;">
-                                    <span style="color: #9ca3af; font-size: 0.85rem;">Ad Creative Image</span>
-                                </div>
-                                <div style="padding: 10px 12px; background: #f9fafb; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid #f3f4f6;">
-                                    <div style="flex: 1; min-width: 0; overflow: hidden;">
-                                        <div id="preview-destination-label" style="display: none;"></div>
-                                        <div id="preview-headline" style="font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chat with us on WhatsApp</div>
-                                        <div id="preview-desc" style="font-size: 0.75rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Instant responses on WhatsApp</div>
-                                    </div>
-                                    <button style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
-                                </div>
+                                <div id="preview-placement-ig" style="display: none;"></div>
+                                <div id="preview-placement-stories" style="display: none;"></div>
+                                <div id="preview-placement-reels" style="display: none;"></div>
                             </div>
                             <div id="preview-card-dest" style="display: none; border: 1px solid #d1d5db; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,0.08);"></div>
                         </div>
@@ -799,11 +819,15 @@
                     <!-- Destination & Placements -->
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Goal / Destination</label>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Campaign Objective &amp; Goal</label>
                             <select id="camp-destination" onchange="onDestinationChange(this.value)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
-                                <option value="WHATSAPP">💬 Get WhatsApp Messages (Click-to-WhatsApp)</option>
-                                <option value="LEAD_GENERATION">📋 Meta Instant Lead Form (Get Leads)</option>
-                                <option value="WEBSITE">🌐 Website Visitors (Drive Traffic)</option>
+                                <option value="WHATSAPP">💬 Engagement · WhatsApp Messages (Click-to-WhatsApp)</option>
+                                <option value="AWARENESS">📢 Awareness · Reach &amp; Brand Awareness</option>
+                                <option value="WEBSITE">🌐 Traffic · Website Visitors &amp; Link Clicks</option>
+                                <option value="ENGAGEMENT">👍 Engagement · Post Engagement &amp; Views</option>
+                                <option value="LEAD_GENERATION">📋 Leads · Meta Instant Lead Form</option>
+                                <option value="APP_PROMOTION">📱 App Promotion · App Installs &amp; Events</option>
+                                <option value="SALES">🛍️ Sales · Website Conversions &amp; Shop Now</option>
                             </select>
                         </div>
                         <div>
@@ -2215,7 +2239,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=75"></script>
+    <script src="app.js?v=80"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

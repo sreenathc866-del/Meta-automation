@@ -2244,7 +2244,22 @@ function renderCampaignsTable() {
             const displayName = c.name || 'Untitled Campaign';
             const displayId = c.meta_campaign_id || c.id || 'N/A';
             const displayDest = c.destinationType || 'WHATSAPP';
-            const friendlyDest = displayDest === 'OUTCOME_ENGAGEMENT' ? 'Meta Engagement' : (displayDest === 'OUTCOME_LEADS' ? 'Meta Leads' : (displayDest === 'WHATSAPP' ? 'WhatsApp Direct' : displayDest));
+            const destLabelMap = {
+                OUTCOME_ENGAGEMENT: 'Meta Engagement',
+                OUTCOME_LEADS: 'Meta Leads',
+                OUTCOME_AWARENESS: 'Awareness',
+                OUTCOME_TRAFFIC: 'Traffic',
+                OUTCOME_APP_PROMOTION: 'App Promotion',
+                OUTCOME_SALES: 'Sales',
+                WHATSAPP: 'WhatsApp Direct',
+                AWARENESS: 'Awareness · Reach',
+                WEBSITE: 'Traffic · Website',
+                ENGAGEMENT: 'Engagement',
+                LEAD_GENERATION: 'Instant Lead Form',
+                APP_PROMOTION: 'App Promotion',
+                SALES: 'Sales'
+            };
+            const friendlyDest = destLabelMap[displayDest] || displayDest;
 
             const typeBadge = isDraft
                 ? `<span class="campaign-draft-badge">📝 LOCAL DRAFT</span>`
@@ -2747,6 +2762,8 @@ function openNewCampaignModal() {
     if (welcomeInput) welcomeInput.value = 'Hi! Please let us know how we can help you.';
     const prefilledInput = document.getElementById('camp-prefilled-message');
     if (prefilledInput) prefilledInput.value = 'Hello! Can I get more info on this?';
+    const musicChk = document.getElementById('camp-advantage-music');
+    if (musicChk) musicChk.checked = false;
     validateWelcomeMessage();
     validateCampaignCreativeFields();
     validateBudgetField();
@@ -3318,6 +3335,8 @@ function editCampaignDraft(id) {
     setVal('camp-end-time', endTimeVal);
     const bizHoursEl = document.getElementById('camp-business-hours');
     if (bizHoursEl) bizHoursEl.checked = Boolean(draft.businessHoursOnly);
+    const musicChk = document.getElementById('camp-advantage-music');
+    if (musicChk) musicChk.checked = Boolean(draft.advantageMusic);
 
     hydrateCampaignLocationsFromTargeting(targeting, draft.locations, draft.locationDetails);
     hydrateCampaignInterestsFromTargeting(targeting);
@@ -3470,12 +3489,13 @@ async function editLiveCampaign(id) {
 function onDestinationChange(dest) {
     const waConfig = document.getElementById('whatsapp-number-config');
     const webConfig = document.getElementById('website-url-config');
+    const needsWebUrl = ['WEBSITE', 'AWARENESS', 'APP_PROMOTION', 'SALES', 'ENGAGEMENT'].includes(dest);
 
     if (waConfig) {
         waConfig.style.display = (dest === 'WHATSAPP') ? 'block' : 'none';
     }
     if (webConfig) {
-        webConfig.style.display = (dest === 'WEBSITE') ? 'block' : 'none';
+        webConfig.style.display = needsWebUrl ? 'block' : 'none';
     }
 
     const destLabel = document.getElementById('preview-destination-label');
@@ -3485,6 +3505,12 @@ function onDestinationChange(dest) {
             destLabel.innerText = num ? `wa.me/${num} • WhatsApp` : 'wa.me • WhatsApp';
         } else if (dest === 'LEAD_GENERATION') {
             destLabel.innerText = 'Meta Instant Form';
+        } else if (dest === 'AWARENESS') {
+            destLabel.innerText = 'Brand Awareness • Reach';
+        } else if (dest === 'ENGAGEMENT') {
+            destLabel.innerText = 'Post Engagement';
+        } else if (dest === 'APP_PROMOTION') {
+            destLabel.innerText = 'App Store / Play Store';
         } else {
             const webUrl = (document.getElementById('camp-website-url')?.value || '').trim();
             if (webUrl.includes('wa.me')) {
@@ -3492,9 +3518,9 @@ function onDestinationChange(dest) {
             } else {
                 try {
                     const host = new URL(webUrl).hostname;
-                    destLabel.innerText = `${host} • Website`;
+                    destLabel.innerText = `${host} • ${dest === 'SALES' ? 'Shop Now' : 'Website'}`;
                 } catch {
-                    destLabel.innerText = 'Website / WhatsApp Link';
+                    destLabel.innerText = dest === 'SALES' ? 'Shop Now • Website' : 'Website / WhatsApp Link';
                 }
             }
         }
@@ -3808,6 +3834,35 @@ function closeWaDestPreviewModal() {
     if (modal) modal.style.display = 'none';
 }
 
+let activeAdPlacementPreview = 'fb_feed';
+
+function switchAdPlacementPreview(placement) {
+    const valid = ['fb_feed', 'ig_feed', 'stories', 'reels'];
+    activeAdPlacementPreview = valid.includes(placement) ? placement : 'fb_feed';
+
+    valid.forEach(p => {
+        const btn = document.getElementById(`preview-place-${p}`);
+        if (btn) {
+            const isActive = p === activeAdPlacementPreview;
+            btn.style.background = isActive ? '#2563eb' : '#ffffff';
+            btn.style.color = isActive ? '#ffffff' : '#475569';
+            btn.style.borderColor = isActive ? '#2563eb' : '#e5e7eb';
+        }
+    });
+
+    const mapEls = {
+        fb_feed: document.getElementById('preview-placement-fb'),
+        ig_feed: document.getElementById('preview-placement-ig'),
+        stories: document.getElementById('preview-placement-stories'),
+        reels: document.getElementById('preview-placement-reels')
+    };
+    Object.entries(mapEls).forEach(([k, el]) => {
+        if (el) el.style.display = (k === activeAdPlacementPreview) ? 'block' : 'none';
+    });
+
+    updateAdPreview();
+}
+
 function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
     const headline = document.getElementById('camp-headline').value || `Chat with ${appBrandName}`;
@@ -3816,18 +3871,144 @@ function updateAdPreview() {
     const isVideoByUrl = /\.(mp4|mov|m4v|webm)(\?|$)/i.test(rawInputUrl || '');
     const isVideo = uploadedAdMediaType === 'VIDEO' || isVideoByUrl;
     const mediaUrl = isVideo ? (uploadedAdVideoUrl || rawInputUrl) : (uploadedAdImagePublicUrl || rawInputUrl);
+    const brandName = (connectedPages && connectedPages[0]?.name) || appBrandName || 'Your Brand';
+    const hasAdvantageMusic = Boolean(document.getElementById('camp-advantage-music')?.checked);
+    const musicBadgeHtml = hasAdvantageMusic
+        ? `<div style="position: absolute; top: 44px; left: 10px; background: rgba(17,24,39,0.78); color: #fff; font-size: 0.65rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; backdrop-filter: blur(4px);">🎵 Advantage+ Music</div>`
+        : '';
 
+    const destVal = document.getElementById('camp-destination')?.value || 'WHATSAPP';
+    const ctaMap = {
+        WHATSAPP: 'Send Message',
+        AWARENESS: 'Learn More',
+        WEBSITE: 'Learn More',
+        ENGAGEMENT: 'Learn More',
+        LEAD_GENERATION: 'Sign Up',
+        APP_PROMOTION: 'Install Now',
+        SALES: 'Shop Now'
+    };
+    const ctaLabel = ctaMap[destVal] || 'Send Message';
+    const ctaBg = destVal === 'WHATSAPP' ? '#25d366' : '#1877f2';
+
+    const brandEl = document.getElementById('preview-brand-name');
+    if (brandEl) brandEl.innerText = brandName;
     document.getElementById('preview-primary-text').innerText = primaryText;
     document.getElementById('preview-headline').innerText = headline;
     document.getElementById('preview-desc').innerText = description;
+    const fbCtaBtn = document.getElementById('preview-cta-btn-fb');
+    if (fbCtaBtn) {
+        fbCtaBtn.innerText = ctaLabel;
+        fbCtaBtn.style.background = ctaBg;
+    }
+
+    const mediaHtml = mediaUrl
+        ? (isVideo
+            ? `<video src="${escapeHtmlSafe(mediaUrl)}" controls playsinline muted style="width: 100%; max-height: 360px; background: #000; display: block;"></video>`
+            : `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`)
+        : `<span style="color: #9ca3af; font-size: 0.85rem;">Ad Creative Media</span>`;
 
     const imgBox = document.getElementById('preview-image-box');
-    if (mediaUrl) {
-        if (isVideo) {
-            imgBox.innerHTML = `<video src="${escapeHtmlSafe(mediaUrl)}" controls playsinline muted style="width: 100%; max-height: 360px; background: #000; display: block;"></video>`;
-        } else {
-            imgBox.innerHTML = `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`;
-        }
+    if (imgBox && mediaUrl) {
+        imgBox.innerHTML = mediaHtml;
+    }
+
+    // Instagram Feed Preview
+    const igBox = document.getElementById('preview-placement-ig');
+    if (igBox) {
+        igBox.innerHTML = `
+            <div style="padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f3f4f6;">
+                <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                    <img src="/icon-192.png?v=5" alt="IG" style="width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid #e1306c; flex-shrink: 0;">
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 700; font-size: 0.82rem; color: #111; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtmlSafe(brandName)}</div>
+                        <div style="font-size: 0.68rem; color: #6b7280;">Sponsored</div>
+                    </div>
+                </div>
+                <span style="font-size: 0.9rem; color: #6b7280;">•••</span>
+            </div>
+            <div style="width: 100%; min-height: 210px; max-height: 360px; background: #f3f4f6; display: flex; align-items: center; justify-content: center; overflow: hidden;">
+                ${mediaHtml}
+            </div>
+            <div style="background: ${ctaBg}; color: #ffffff; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; font-weight: 700;">
+                <span>${escapeHtmlSafe(ctaLabel)}</span>
+                <span>›</span>
+            </div>
+            <div style="padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 1rem; color: #111;">
+                <div style="display: flex; gap: 12px;"><span>♡</span><span>💬</span><span>➤</span></div>
+                <span>🔖</span>
+            </div>
+            <div style="padding: 0 12px 10px 12px; font-size: 0.8rem; line-height: 1.4; color: #111; word-break: break-word;">
+                <span style="font-weight: 700; margin-right: 4px;">${escapeHtmlSafe(brandName)}</span>${escapeHtmlSafe(primaryText)}
+            </div>
+        `;
+    }
+
+    // Stories (FB & IG 9:16) Preview
+    const storiesBox = document.getElementById('preview-placement-stories');
+    if (storiesBox) {
+        const verticalMedia = mediaUrl
+            ? (isVideo
+                ? `<video src="${escapeHtmlSafe(mediaUrl)}" autoplay loop muted playsinline style="width: 100%; height: 100%; object-fit: cover; display: block;"></video>`
+                : `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover; display: block;" />`)
+            : `<div style="color: rgba(255,255,255,0.7); font-size: 0.85rem;">9:16 Story Creative</div>`;
+        storiesBox.innerHTML = `
+            <div style="position: relative; width: 100%; max-width: 260px; height: 420px; margin: 10px auto; border-radius: 14px; overflow: hidden; background: #111827; box-shadow: 0 6px 18px rgba(0,0,0,0.22); display: flex; align-items: center; justify-content: center;">
+                ${verticalMedia}
+                ${musicBadgeHtml}
+                <div style="position: absolute; top: 0; left: 0; right: 0; padding: 8px 10px; background: linear-gradient(to bottom, rgba(0,0,0,0.65), transparent);">
+                    <div style="display: flex; gap: 4px; margin-bottom: 8px;">
+                        <div style="flex: 1; height: 2.5px; background: #ffffff; border-radius: 2px;"></div>
+                        <div style="flex: 1; height: 2.5px; background: rgba(255,255,255,0.35); border-radius: 2px;"></div>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <img src="/icon-192.png?v=5" alt="Story" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1.5px solid #fff;">
+                        <div>
+                            <div style="font-size: 0.78rem; font-weight: 700; color: #fff;">${escapeHtmlSafe(brandName)}</div>
+                            <div style="font-size: 0.65rem; color: rgba(255,255,255,0.85);">Sponsored</div>
+                        </div>
+                    </div>
+                </div>
+                <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 14px 12px; background: linear-gradient(to top, rgba(0,0,0,0.8), transparent); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+                    <div style="font-size: 0.74rem; color: #fff; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtmlSafe(primaryText)}</div>
+                    <div style="background: #ffffff; color: #111827; padding: 7px 16px; border-radius: 999px; font-size: 0.78rem; font-weight: 800; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">^ ${escapeHtmlSafe(ctaLabel)}</div>
+                </div>
+            </div>
+        `;
+    }
+
+    // Reels (FB & IG 9:16) Preview
+    const reelsBox = document.getElementById('preview-placement-reels');
+    if (reelsBox) {
+        const verticalMedia = mediaUrl
+            ? (isVideo
+                ? `<video src="${escapeHtmlSafe(mediaUrl)}" autoplay loop muted playsinline style="width: 100%; height: 100%; object-fit: cover; display: block;"></video>`
+                : `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover; display: block;" />`)
+            : `<div style="color: rgba(255,255,255,0.7); font-size: 0.85rem;">9:16 Reels Creative</div>`;
+        reelsBox.innerHTML = `
+            <div style="position: relative; width: 100%; max-width: 260px; height: 420px; margin: 10px auto; border-radius: 14px; overflow: hidden; background: #0f172a; box-shadow: 0 6px 18px rgba(0,0,0,0.25); display: flex; align-items: center; justify-content: center;">
+                ${verticalMedia}
+                ${musicBadgeHtml}
+                <div style="position: absolute; top: 10px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; color: #fff; font-weight: 800; font-size: 0.85rem; text-shadow: 0 1px 4px rgba(0,0,0,0.6);">
+                    <span>Reels</span>
+                    <span>📷</span>
+                </div>
+                <div style="position: absolute; right: 10px; bottom: 72px; display: flex; flex-direction: column; align-items: center; gap: 12px; color: #fff; font-size: 1rem; text-shadow: 0 1px 4px rgba(0,0,0,0.7);">
+                    <span>🤍</span><span>💬</span><span>➤</span><span>⋮</span>
+                </div>
+                <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 12px; background: linear-gradient(to top, rgba(0,0,0,0.88), transparent); color: #fff;">
+                    <div style="display: flex; align-items: center; gap: 7px; margin-bottom: 5px;">
+                        <img src="/icon-192.png?v=5" alt="Reel" style="width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 1px solid #fff;">
+                        <span style="font-size: 0.78rem; font-weight: 700;">${escapeHtmlSafe(brandName)}</span>
+                        <span style="font-size: 0.65rem; background: rgba(255,255,255,0.2); padding: 1px 6px; border-radius: 4px;">Sponsored</span>
+                    </div>
+                    <div style="font-size: 0.72rem; opacity: 0.92; margin-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 195px;">${escapeHtmlSafe(primaryText)}</div>
+                    <div style="background: ${ctaBg}; color: #fff; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center;">
+                        <span>${escapeHtmlSafe(ctaLabel)}</span>
+                        <span>›</span>
+                    </div>
+                </div>
+            </div>
+        `;
     }
 
     const destCard = document.getElementById('preview-card-dest');
@@ -4119,8 +4300,8 @@ async function saveCampaignDraft() {
     // Website URL / Direct WhatsApp Link
     const websiteUrl = (document.getElementById('camp-website-url')?.value || '').trim();
 
-    if (destinationType === 'WEBSITE' && !websiteUrl) {
-        alert('Please specify the destination website URL or WhatsApp link.');
+    if (['WEBSITE', 'APP_PROMOTION', 'SALES'].includes(destinationType) && !websiteUrl) {
+        alert('Please specify the destination website URL or link.');
         return;
     }
 
@@ -4143,6 +4324,7 @@ async function saveCampaignDraft() {
         whatsappPhoneNumber: cleanWaNumber,
         welcomeMessage,
         prefilledMessage,
+        advantageMusic: Boolean(document.getElementById('camp-advantage-music')?.checked),
         websiteUrl: websiteUrl,
         placements,
         dailyBudget,
@@ -4344,6 +4526,118 @@ function formatCtaLabel(cta) {
     return raw.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
+function switchModalAdPlacement(prefix, placement) {
+    const valid = ['fb_feed', 'ig_feed', 'stories', 'reels'];
+    const active = valid.includes(placement) ? placement : 'fb_feed';
+    valid.forEach(p => {
+        const btn = document.getElementById(`${prefix}-btn-${p}`);
+        const pane = document.getElementById(`${prefix}-pane-${p}`);
+        if (btn) {
+            const isSel = p === active;
+            btn.style.background = isSel ? '#2563eb' : 'var(--bg-surface)';
+            btn.style.color = isSel ? '#ffffff' : 'var(--text-secondary)';
+            btn.style.borderColor = isSel ? '#2563eb' : 'var(--border-color)';
+        }
+        if (pane) pane.style.display = (p === active) ? 'block' : 'none';
+    });
+}
+window.switchModalAdPlacement = switchModalAdPlacement;
+
+function buildMetaPlacementPreviewCardHtml({ prefix, brandName, primaryText, headline, description, mediaUrl, isVideo, ctaLabel, ctaBg }) {
+    const safeBrand = escapeHtmlSafe(brandName || appBrandName || 'Your Brand');
+    const safePrimary = escapeHtmlSafe(primaryText || '');
+    const safeHeadline = escapeHtmlSafe(headline || safeBrand);
+    const safeDesc = escapeHtmlSafe(description || '');
+    const safeCta = escapeHtmlSafe(ctaLabel || 'Send Message');
+    const btnBg = ctaBg || '#00a884';
+
+    const feedMedia = mediaUrl
+        ? (isVideo
+            ? `<video src="${escapeHtmlSafe(mediaUrl)}" controls playsinline style="width: 100%; max-height: 360px; background: #000; display: block;"></video>`
+            : `<a href="${escapeHtmlSafe(mediaUrl)}" target="_blank" rel="noopener" title="Open full poster in new tab"><img src="${escapeHtmlSafe(mediaUrl)}" alt="Ad Poster" style="width: 100%; max-height: 360px; object-fit: contain; background: #0f172a; display: block; margin: 0 auto;" onerror="this.parentElement.innerHTML='<div style=\\'padding:2rem;color:#94a3b8;font-size:0.84rem;\\'>Poster preview unavailable</div>'"></a>`)
+        : `<div style="padding: 2rem; text-align: center; background: var(--bg-surface); color: var(--text-secondary); font-size: 0.85rem;">No poster media attached.</div>`;
+
+    const verticalMedia = mediaUrl
+        ? (isVideo
+            ? `<video src="${escapeHtmlSafe(mediaUrl)}" autoplay loop muted playsinline style="width: 100%; height: 100%; object-fit: cover; display: block;"></video>`
+            : `<img src="${escapeHtmlSafe(mediaUrl)}" style="width: 100%; height: 100%; object-fit: cover; display: block;" />`)
+        : `<div style="color: rgba(255,255,255,0.7); font-size: 0.85rem;">9:16 Creative</div>`;
+
+    const tabBtn = (p, label, isDefault) => `<button type="button" id="${prefix}-btn-${p}" onclick="switchModalAdPlacement('${prefix}', '${p}')" style="flex: 1; padding: 5px 8px; font-size: 0.72rem; font-weight: 700; border: 1px solid ${isDefault ? '#2563eb' : 'var(--border-color)'}; border-radius: 6px; cursor: pointer; background: ${isDefault ? '#2563eb' : 'var(--bg-surface)'}; color: ${isDefault ? '#ffffff' : 'var(--text-secondary)'}; white-space: nowrap;">${label}</button>`;
+
+    return `
+        <div style="display: flex; gap: 6px; margin-bottom: 4px; overflow-x: auto;">
+            ${tabBtn('fb_feed', 'FB Feed', true)}
+            ${tabBtn('ig_feed', 'IG Feed', false)}
+            ${tabBtn('stories', 'Stories', false)}
+            ${tabBtn('reels', 'Reels', false)}
+        </div>
+        <div id="${prefix}-pane-fb_feed" style="display: block;">
+            ${safePrimary ? `<div style="font-size: 0.86rem; color: var(--text-primary); line-height: 1.45; white-space: pre-wrap; margin-bottom: 8px;">${safePrimary}</div>` : ''}
+            <div style="border-radius: 10px; overflow: hidden; border: 1px solid var(--border-color); background: #0f172a;">${feedMedia}</div>
+            <div style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
+                <div style="min-width: 0; flex: 1;">
+                    <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">${safeHeadline}</div>
+                    ${safeDesc ? `<div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">${safeDesc}</div>` : ''}
+                </div>
+                <span style="font-size: 0.76rem; font-weight: 700; padding: 5px 10px; border-radius: 6px; background: ${btnBg}; color: #fff; white-space: nowrap;">${safeCta}</span>
+            </div>
+        </div>
+        <div id="${prefix}-pane-ig_feed" style="display: none; border: 1px solid var(--border-color); border-radius: 10px; overflow: hidden; background: #ffffff; color: #111;">
+            <div style="padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f3f4f6;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <img src="/icon-192.png?v=5" alt="IG" style="width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid #e1306c;">
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.82rem;">${safeBrand}</div>
+                        <div style="font-size: 0.68rem; color: #6b7280;">Sponsored</div>
+                    </div>
+                </div>
+                <span style="color: #6b7280;">•••</span>
+            </div>
+            <div style="background: #0f172a;">${feedMedia}</div>
+            <div style="background: ${btnBg}; color: #fff; padding: 8px 12px; display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 700;">
+                <span>${safeCta}</span><span>›</span>
+            </div>
+            <div style="padding: 8px 12px; display: flex; justify-content: space-between; font-size: 1rem;">
+                <div style="display: flex; gap: 12px;"><span>♡</span><span>💬</span><span>➤</span></div><span>🔖</span>
+            </div>
+            ${safePrimary ? `<div style="padding: 0 12px 10px 12px; font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap;"><strong style="margin-right: 4px;">${safeBrand}</strong>${safePrimary}</div>` : ''}
+        </div>
+        <div id="${prefix}-pane-stories" style="display: none;">
+            <div style="position: relative; width: 100%; max-width: 260px; height: 420px; margin: 4px auto; border-radius: 14px; overflow: hidden; background: #111827; box-shadow: 0 6px 18px rgba(0,0,0,0.22); display: flex; align-items: center; justify-content: center;">
+                ${verticalMedia}
+                <div style="position: absolute; top: 0; left: 0; right: 0; padding: 8px 10px; background: linear-gradient(to bottom, rgba(0,0,0,0.65), transparent);">
+                    <div style="display: flex; gap: 4px; margin-bottom: 8px;"><div style="flex: 1; height: 2.5px; background: #fff; border-radius: 2px;"></div><div style="flex: 1; height: 2.5px; background: rgba(255,255,255,0.35); border-radius: 2px;"></div></div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <img src="/icon-192.png?v=5" alt="Story" style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1.5px solid #fff;">
+                        <div><div style="font-size: 0.78rem; font-weight: 700; color: #fff;">${safeBrand}</div><div style="font-size: 0.65rem; color: rgba(255,255,255,0.85);">Sponsored</div></div>
+                    </div>
+                </div>
+                <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 14px 12px; background: linear-gradient(to top, rgba(0,0,0,0.8), transparent); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+                    ${safePrimary ? `<div style="font-size: 0.74rem; color: #fff; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${safePrimary}</div>` : ''}
+                    <div style="background: #fff; color: #111827; padding: 7px 16px; border-radius: 999px; font-size: 0.78rem; font-weight: 800;">^ ${safeCta}</div>
+                </div>
+            </div>
+        </div>
+        <div id="${prefix}-pane-reels" style="display: none;">
+            <div style="position: relative; width: 100%; max-width: 260px; height: 420px; margin: 4px auto; border-radius: 14px; overflow: hidden; background: #0f172a; box-shadow: 0 6px 18px rgba(0,0,0,0.25); display: flex; align-items: center; justify-content: center;">
+                ${verticalMedia}
+                <div style="position: absolute; top: 10px; left: 12px; right: 12px; display: flex; justify-content: space-between; color: #fff; font-weight: 800; font-size: 0.85rem;"><span>Reels</span><span>📷</span></div>
+                <div style="position: absolute; right: 10px; bottom: 72px; display: flex; flex-direction: column; align-items: center; gap: 12px; color: #fff; font-size: 1rem;"><span>🤍</span><span>💬</span><span>➤</span><span>⋮</span></div>
+                <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 12px; background: linear-gradient(to top, rgba(0,0,0,0.88), transparent); color: #fff;">
+                    <div style="display: flex; align-items: center; gap: 7px; margin-bottom: 5px;">
+                        <img src="/icon-192.png?v=5" alt="Reel" style="width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 1px solid #fff;">
+                        <span style="font-size: 0.78rem; font-weight: 700;">${safeBrand}</span>
+                        <span style="font-size: 0.65rem; background: rgba(255,255,255,0.2); padding: 1px 6px; border-radius: 4px;">Sponsored</span>
+                    </div>
+                    ${safePrimary ? `<div style="font-size: 0.72rem; opacity: 0.92; margin-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 195px;">${safePrimary}</div>` : ''}
+                    <div style="background: ${btnBg}; color: #fff; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 700; display: flex; justify-content: space-between;"><span>${safeCta}</span><span>›</span></div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
 async function viewCampaignDetails(id) {
     if (!id) return;
     const modal = document.getElementById('ad-preview-modal');
@@ -4373,20 +4667,25 @@ async function viewCampaignDetails(id) {
         }
 
         const ads = Array.isArray(camp.ads) ? camp.ads : [];
+        const brandName = (connectedPages && connectedPages[0]?.name) || appBrandName || 'Your Brand';
         const adsHtml = ads.length > 0 ? ads.map((ad, idx) => {
             const imgSrc = ad.imageUrl || ad.thumbnailUrl || '';
             const vidSrc = ad.videoUrl || '';
-            const posterBlock = vidSrc
-                ? `<div style="background: #000; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-color); text-align: center;">
-                        <video src="${escapeHtmlSafe(vidSrc)}" controls playsinline style="width: 100%; max-height: 360px; display: block; margin: 0 auto;"></video>
-                   </div>`
-                : (imgSrc
-                    ? `<div style="background: #0f172a; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-color); text-align: center;">
-                            <a href="${escapeHtmlSafe(imgSrc)}" target="_blank" rel="noopener" title="Open full poster in new tab">
-                                <img src="${escapeHtmlSafe(imgSrc)}" alt="Ad Poster" style="width: 100%; max-height: 360px; object-fit: contain; display: block; margin: 0 auto;" onerror="this.parentElement.innerHTML='<div style=\\'padding:2rem;color:#94a3b8;font-size:0.84rem;\\'>Poster preview unavailable</div>'">
-                            </a>
-                       </div>`
-                    : `<div style="padding: 2rem; text-align: center; background: var(--bg-primary); border: 1px dashed var(--border-color); border-radius: 10px; color: var(--text-secondary); font-size: 0.85rem;">No poster image attached to this ad creative.</div>`);
+            const isVideo = Boolean(vidSrc);
+            const mediaUrl = vidSrc || imgSrc;
+            const ctaLabel = formatCtaLabel(ad.ctaType);
+            const ctaBg = String(ad.ctaType || '').includes('WHATSAPP') ? '#00a884' : '#1877f2';
+            const previewCardHtml = buildMetaPlacementPreviewCardHtml({
+                prefix: `view-ad-${idx}`,
+                brandName,
+                primaryText: ad.primaryText || '',
+                headline: ad.headline || camp.name || 'Sponsored Ad',
+                description: ad.description || '',
+                mediaUrl,
+                isVideo,
+                ctaLabel,
+                ctaBg
+            });
 
             return `
                 <div style="border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); padding: 12px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;">
@@ -4394,15 +4693,7 @@ async function viewCampaignDetails(id) {
                         <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">Ad #${idx + 1}: ${escapeHtmlSafe(ad.adName || 'Ad Creative')}${ad.isVideo ? ' (Video)' : ''}</span>
                         <span style="font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(59,130,246,0.12); color: #2563eb;">${escapeHtmlSafe(ad.adStatus || camp.status || 'PAUSED')}</span>
                     </div>
-                    ${ad.primaryText ? `<div style="font-size: 0.86rem; color: var(--text-primary); line-height: 1.45; white-space: pre-wrap;">${escapeHtmlSafe(ad.primaryText)}</div>` : ''}
-                    ${posterBlock}
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
-                        <div style="min-width: 0; flex: 1;">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">${escapeHtmlSafe(ad.headline || camp.name || 'Sponsored Ad')}</div>
-                            ${ad.description ? `<div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">${escapeHtmlSafe(ad.description)}</div>` : ''}
-                        </div>
-                        <span style="font-size: 0.76rem; font-weight: 700; padding: 5px 10px; border-radius: 6px; background: #00a884; color: #fff; white-space: nowrap;">${escapeHtmlSafe(formatCtaLabel(ad.ctaType))}</span>
-                    </div>
+                    ${previewCardHtml}
                 </div>
             `;
         }).join('') : `<div style="padding: 1.5rem; text-align: center; background: var(--bg-primary); border: 1px dashed var(--border-color); border-radius: 10px; color: var(--text-secondary); font-size: 0.86rem; margin-bottom: 12px;">No ad creative / poster found inside this campaign yet.</div>`;
@@ -4464,74 +4755,181 @@ function closeInsightsModal() {
     if (modal) modal.style.display = 'none';
 }
 
-async function viewCampaignInsights(id) {
+function buildInsightsSparklineSvg(values = [], strokeColor = '#3b82f6') {
+    const nums = Array.isArray(values) ? values.map(v => Number(v) || 0) : [];
+    if (nums.length < 2) {
+        return `<svg viewBox="0 0 80 28" style="width:76px;height:28px;flex-shrink:0;"><line x1="2" y1="22" x2="78" y2="22" stroke="${strokeColor}" stroke-width="2" stroke-opacity="0.35" stroke-dasharray="3 3"/></svg>`;
+    }
+    const min = Math.min(...nums);
+    const max = Math.max(...nums);
+    const span = max - min || 1;
+    const pts = nums.map((v, i) => {
+        const x = 3 + (i / (nums.length - 1)) * 74;
+        const y = 24 - ((v - min) / span) * 18;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    return `<svg viewBox="0 0 80 28" style="width:76px;height:28px;flex-shrink:0;overflow:visible;"><polyline fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/></svg>`;
+}
+
+async function viewCampaignInsights(id, datePreset = 'maximum') {
     if (!id) return;
     const modal = document.getElementById('insights-modal');
     const titleEl = document.getElementById('insights-modal-title');
+    const subtitleEl = document.getElementById('insights-modal-subtitle');
     const bodyEl = document.getElementById('insights-modal-body');
     const refreshBtn = document.getElementById('insights-refresh-btn');
 
     const cachedCamp = (allCampaignsCache || []).find(c => String(c.meta_campaign_id || c.id) === String(id));
     const campName = cachedCamp?.name || 'Meta Campaign';
+    const campThumb = cachedCamp?.imageUrl || cachedCamp?.thumbnailUrl || '';
+    const campBudget = Number(cachedCamp?.dailyBudget || cachedCamp?.budget || 0);
+
+    const presetLabels = {
+        last_30d: 'Last 30 days performance',
+        maximum: 'Maximum (Lifetime) performance',
+        today: "Today's performance"
+    };
 
     if (titleEl) titleEl.innerText = `📊 ${campName}`;
+    if (subtitleEl) subtitleEl.innerText = presetLabels[datePreset] || 'Campaign performance';
     if (bodyEl) bodyEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-secondary);">Fetching live Meta insights...</div>`;
     if (modal) modal.style.display = 'flex';
-    if (refreshBtn) refreshBtn.onclick = () => viewCampaignInsights(id);
+    if (refreshBtn) refreshBtn.onclick = () => viewCampaignInsights(id, datePreset);
 
     try {
         const safeId = encodeURIComponent(String(id).trim());
-        const res = await fetch(`/api/ads/campaigns/${safeId}/insights`);
+        const res = await fetch(`/api/ads/campaigns/${safeId}/insights?datePreset=${encodeURIComponent(datePreset)}`);
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Failed to load insights');
 
         const ins = data.metaInsights || {};
-        const spend = Number(ins.spend || 0).toFixed(2);
-        const impressions = Number(ins.impressions || 0).toLocaleString();
-        const reach = Number(ins.reach || 0).toLocaleString();
-        const clicks = Number(ins.clicks || 0).toLocaleString();
-        const cpc = Number(ins.cpc || 0).toFixed(2);
+        const spendNum = Number(ins.spend || 0);
+        const spend = spendNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const impressionsNum = Number(ins.impressions || 0);
+        const impressions = impressionsNum.toLocaleString();
+        const reachNum = Number(ins.reach || 0);
+        const reach = reachNum.toLocaleString();
+        const clicksNum = Number(ins.clicks || 0);
+        const clicks = clicksNum.toLocaleString();
+        const cpc = Number(ins.cpc || (clicksNum > 0 ? spendNum / clicksNum : 0)).toFixed(2);
+
         const msgAction = Array.isArray(ins.actions)
             ? ins.actions.find(a => a.action_type === 'onsite_conversion.messaging_conversation_started_7d')
             : null;
-        const leads = Number(msgAction?.value || data.attributedLeadsCount || 0).toLocaleString();
+        const conversationsNum = Number(msgAction?.value || data.attributedLeadsCount || 0);
+        const conversations = conversationsNum.toLocaleString();
 
-        const isZero = Number(ins.impressions || 0) === 0 && Number(ins.spend || 0) === 0;
+        const msgCostObj = Array.isArray(ins.cost_per_action_type)
+            ? ins.cost_per_action_type.find(a => a.action_type === 'onsite_conversion.messaging_conversation_started_7d')
+            : null;
+        const costPerConvNum = msgCostObj?.value
+            ? Number(msgCostObj.value)
+            : (conversationsNum > 0 ? spendNum / conversationsNum : 0);
+        const costPerConv = costPerConvNum > 0 ? `₹${costPerConvNum.toFixed(2)}` : '—';
+
+        const frequencyVal = ins.frequency
+            ? Number(ins.frequency).toFixed(1)
+            : (reachNum > 0 ? (impressionsNum / reachNum).toFixed(1) : '0.0');
+
+        const dailyBudgetVal = Number(data.dailyBudget || campBudget || 0);
+        const budgetLabel = dailyBudgetVal > 0 ? `Budget: ₹${dailyBudgetVal.toFixed(2)}` : 'Results';
+
+        // Build daily sparkline series
+        const daily = Array.isArray(ins.daily_series) ? ins.daily_series : [];
+        const convSeries = daily.map(d => {
+            const a = Array.isArray(d.actions)
+                ? d.actions.find(x => x.action_type === 'onsite_conversion.messaging_conversation_started_7d')
+                : null;
+            return Number(a?.value || 0);
+        });
+        const costConvSeries = daily.map(d => {
+            const c = Array.isArray(d.cost_per_action_type)
+                ? d.cost_per_action_type.find(x => x.action_type === 'onsite_conversion.messaging_conversation_started_7d')
+                : null;
+            if (c?.value) return Number(c.value);
+            const a = Array.isArray(d.actions)
+                ? d.actions.find(x => x.action_type === 'onsite_conversion.messaging_conversation_started_7d')
+                : null;
+            const v = Number(a?.value || 0);
+            return v > 0 ? Number(d.spend || 0) / v : 0;
+        });
+        const spendSeries = daily.map(d => Number(d.spend || 0));
+
+        const safeJsId = String(id).replace(/'/g, "\\'");
+        const tabBtn = (preset, label) => {
+            const active = datePreset === preset;
+            return `<button type="button" onclick="viewCampaignInsights('${safeJsId}', '${preset}')" style="flex:1;padding:7px 10px;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;transition:all 0.15s;background:${active ? '#2563eb' : 'transparent'};color:${active ? '#ffffff' : 'var(--text-secondary)'};">${label}</button>`;
+        };
+
+        const isZero = impressionsNum === 0 && spendNum === 0;
 
         bodyEl.innerHTML = `
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
-                <div style="padding:12px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#d97706;">💰 Total Spend</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${spend}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Amount spent so far</div>
+            <!-- Date Preset Tabs (Meta Ads Manager style) -->
+            <div style="display:flex;gap:4px;background:var(--bg-primary);border:1px solid var(--border-color);border-radius:10px;padding:4px;margin-bottom:12px;">
+                ${tabBtn('last_30d', '30 days')}
+                ${tabBtn('maximum', 'Maximum')}
+                ${tabBtn('today', 'Today')}
+            </div>
+
+            <!-- Results 2-Column Grid -->
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Messaging conversations started</div>
+                    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+                        <div style="font-size:1.45rem;font-weight:800;color:var(--text-primary);line-height:1;">${conversations}</div>
+                        ${buildInsightsSparklineSvg(convSeries, '#2563eb')}
+                    </div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#2563eb;">👀 Impressions</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${impressions}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Times ad was shown</div>
+
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Reach</div>
+                    <div style="font-size:1.45rem;font-weight:800;color:var(--text-primary);line-height:1;">${reach}</div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(139,92,246,0.1);border:1px solid rgba(139,92,246,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#7c3aed;">👥 Reach</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${reach}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Unique people reached</div>
+
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Cost per Messaging conversation started</div>
+                    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+                        <div style="font-size:1.35rem;font-weight:800;color:var(--text-primary);line-height:1;">${costPerConv}</div>
+                        ${buildInsightsSparklineSvg(costConvSeries, '#0ea5e9')}
+                    </div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#059669;">👆 Clicks</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${clicks}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">People who tapped ad</div>
+
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Impressions</div>
+                    <div style="font-size:1.45rem;font-weight:800;color:var(--text-primary);line-height:1;">${impressions}</div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(37,211,102,0.1);border:1px solid rgba(37,211,102,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#16a34a;">💬 WhatsApp Leads</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${leads}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Inquiries in your CRM</div>
+
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Spent · <span style="color:#2563eb;">${budgetLabel}</span></div>
+                    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+                        <div style="font-size:1.35rem;font-weight:800;color:var(--text-primary);line-height:1;">₹${spend}</div>
+                        ${buildInsightsSparklineSvg(spendSeries, '#10b981')}
+                    </div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(107,114,128,0.1);border:1px solid rgba(107,114,128,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);">📊 Cost / Click</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${cpc}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Average cost per tap</div>
+
+                <div style="padding:12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;flex-direction:column;justify-content:space-between;gap:4px;">
+                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);line-height:1.3;">Clicks (All ad taps)</div>
+                    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
+                        <div style="font-size:1.35rem;font-weight:800;color:var(--text-primary);line-height:1;">${clicks}</div>
+                        <span style="font-size:0.72rem;font-weight:700;color:var(--text-secondary);">₹${cpc}/tap</span>
+                    </div>
+                    <div style="font-size:0.68rem;color:var(--text-secondary);">Includes image, profile &amp; CTA taps</div>
                 </div>
             </div>
-            ${isZero ? `<div style="margin-top:12px;padding:10px 12px;border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);font-size:0.78rem;color:var(--text-secondary);">ℹ️ <b>No delivery yet:</b> New campaigns take 15–30 minutes after going ACTIVE for Meta to start reporting impressions and spend.</div>` : ''}
+
+            <!-- Ad Creative Insights (Frequency) -->
+            <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    ${campThumb ? `<img src="${escapeHtmlSafe(campThumb)}" alt="Creative" style="width:36px;height:36px;border-radius:6px;object-fit:cover;border:1px solid var(--border-color);flex-shrink:0;" onerror="this.style.display='none'">` : ''}
+                    <div style="min-width:0;">
+                        <div style="font-size:0.82rem;font-weight:700;color:var(--text-primary);">Ad creative insights</div>
+                        <div style="font-size:0.72rem;color:var(--text-secondary);">Frequency for this ad (avg. times each person saw it)</div>
+                    </div>
+                </div>
+                <span style="font-size:0.9rem;font-weight:800;background:#dbeafe;color:#1e40af;padding:4px 10px;border-radius:8px;white-space:nowrap;">${frequencyVal}</span>
+            </div>
+
+            ${isZero ? `<div style="margin-top:10px;padding:10px 12px;border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);font-size:0.78rem;color:var(--text-secondary);">ℹ️ <b>No delivery yet:</b> New campaigns take 15–30 minutes after going ACTIVE for Meta to start reporting impressions and spend.</div>` : ''}
         `;
     } catch (err) {
         if (bodyEl) bodyEl.innerHTML = `<div style="color:#ef4444;padding:1rem;text-align:center;">Failed to fetch insights: ${err.message}</div>`;
@@ -7798,6 +8196,7 @@ window.requestAppNotifications = requestAppNotifications;
 window.closeAdPreviewModal = closeAdPreviewModal;
 window.viewCampaignDetails = viewCampaignDetails;
 window.openAdPreviewModal = viewCampaignDetails;
+window.switchAdPlacementPreview = switchAdPlacementPreview;
 window.switchAdPreviewTab = switchAdPreviewTab;
 window.openWaDestPreviewModal = openWaDestPreviewModal;
 window.closeWaDestPreviewModal = closeWaDestPreviewModal;

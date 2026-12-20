@@ -562,6 +562,10 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       metaObjective = 'OUTCOME_ENGAGEMENT';
       optimizationGoal = 'CONVERSATIONS';
       destinationType = 'WHATSAPP';
+    } else if (destination === 'AWARENESS') {
+      metaObjective = 'OUTCOME_AWARENESS';
+      optimizationGoal = 'REACH';
+      destinationType = 'UNDEFINED';
     } else if (destination === 'WEBSITE') {
       metaObjective = 'OUTCOME_TRAFFIC';
       optimizationGoal = 'LINK_CLICKS';
@@ -570,6 +574,14 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       metaObjective = 'OUTCOME_ENGAGEMENT';
       optimizationGoal = 'POST_ENGAGEMENT';
       destinationType = 'UNDEFINED';
+    } else if (destination === 'APP_PROMOTION') {
+      metaObjective = 'OUTCOME_APP_PROMOTION';
+      optimizationGoal = 'LINK_CLICKS';
+      destinationType = 'WEBSITE';
+    } else if (destination === 'SALES') {
+      metaObjective = 'OUTCOME_SALES';
+      optimizationGoal = 'LINK_CLICKS';
+      destinationType = 'WEBSITE';
     }
 
     // Step 1: Create Meta Campaign
@@ -619,12 +631,19 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       headline: c.headline,
       primaryText: c.primaryText,
       description: c.description,
-      callToActionType: c.callToActionType || (c.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
+      callToActionType: c.callToActionType || (
+        c.destinationType === 'WHATSAPP' ? 'WHATSAPP_MESSAGE' :
+        c.destinationType === 'SALES' ? 'SHOP_NOW' :
+        c.destinationType === 'APP_PROMOTION' ? 'INSTALL_MOBILE_APP' :
+        c.destinationType === 'LEAD_GENERATION' ? 'SIGN_UP' :
+        'LEARN_MORE'
+      ),
       whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       websiteUrl: c.websiteUrl,
       leadGenFormId: c.leadGenFormId,
       welcomeMessage: c.welcomeMessage || '',
-      prefilledMessage: c.prefilledMessage || ''
+      prefilledMessage: c.prefilledMessage || '',
+      advantageMusic: Boolean(c.advantageMusic)
     });
 
     // Step 4: Create Meta Ad
@@ -724,6 +743,10 @@ router.post('/campaigns/:id/status', async (req, res) => {
 router.get('/campaigns/:id/insights', async (req, res) => {
   try {
     const { id } = req.params;
+    const allowedPresets = ['today', 'last_30d', 'maximum'];
+    const datePreset = allowedPresets.includes(String(req.query.datePreset || ''))
+      ? String(req.query.datePreset)
+      : 'maximum';
     let metaCampaignId = id;
     let c = {};
 
@@ -742,7 +765,7 @@ router.get('/campaigns/:id/insights', async (req, res) => {
     let metaInsights = null;
     if (metaCampaignId) {
       try {
-        metaInsights = await metaAdsService.getCampaignInsights(metaCampaignId);
+        metaInsights = await metaAdsService.getCampaignInsights(metaCampaignId, datePreset);
       } catch (e) {
         console.warn('Meta Insights warning:', e.message);
       }
@@ -759,6 +782,8 @@ router.get('/campaigns/:id/insights', async (req, res) => {
 
     res.json({
       success: true,
+      datePreset,
+      dailyBudget: c.dailyBudget || null,
       metaInsights: metaInsights || {
         spend: '0.00',
         impressions: '0',

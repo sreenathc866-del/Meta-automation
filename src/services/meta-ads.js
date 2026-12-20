@@ -456,7 +456,8 @@ async function createAdCreative(adAccountId, {
   websiteUrl,
   leadGenFormId,
   welcomeMessage,
-  prefilledMessage
+  prefilledMessage,
+  advantageMusic = false
 }) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
@@ -563,6 +564,14 @@ async function createAdCreative(adAccountId, {
     object_story_spec: objectStorySpec
   };
 
+  if (advantageMusic) {
+    payload.degrees_of_freedom_spec = {
+      creative_features_spec: {
+        audio: { enroll_status: 'OPT_IN' }
+      }
+    };
+  }
+
   let response;
   try {
     response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
@@ -587,6 +596,12 @@ async function createAdCreative(adAccountId, {
       console.warn('[Meta Ads] page_welcome_message rejected by Meta for this account. Retrying creative without page_welcome_message...');
       if (payload.object_story_spec.link_data) delete payload.object_story_spec.link_data.page_welcome_message;
       if (payload.object_story_spec.video_data) delete payload.object_story_spec.video_data.page_welcome_message;
+      response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
+        params: { access_token: token }
+      });
+    } else if (payload.degrees_of_freedom_spec && /degrees_of_freedom|creative_features_spec|audio/i.test(errMsg)) {
+      console.warn('[Meta Ads] degrees_of_freedom_spec.audio rejected by Meta for this account. Retrying without auto-music...');
+      delete payload.degrees_of_freedom_spec;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });
@@ -879,7 +894,8 @@ async function updateLiveCampaign(campaignId, updates = {}) {
         whatsappPhoneNumber: updates.whatsappPhoneNumber,
         websiteUrl: updates.websiteUrl,
         welcomeMessage: updates.welcomeMessage || '',
-        prefilledMessage: updates.prefilledMessage || ''
+        prefilledMessage: updates.prefilledMessage || '',
+        advantageMusic: Boolean(updates.advantageMusic)
       });
       updatedCreativeId = newCreative?.id || null;
       if (updatedCreativeId) {
@@ -948,21 +964,46 @@ async function updateCampaignStatus(campaignId, status) {
 }
 
 /**
- * Fetch Campaign Insights / Performance
+ * Fetch Campaign Insights / Performance (summary + daily trend series)
  */
 async function getCampaignInsights(campaignId, datePreset = 'maximum') {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${getGraphBaseUrl()}/${campaignId}/insights`, {
-    params: {
-      fields: 'impressions,reach,spend,clicks,cpc,cpm,actions,cost_per_action_type',
-      date_preset: datePreset,
-      access_token: token
-    }
-  });
+  const allowedPresets = ['today', 'last_30d', 'maximum'];
+  const cleanPreset = allowedPresets.includes(String(datePreset)) ? String(datePreset) : 'maximum';
+  const baseUrl = `${getGraphBaseUrl()}/${campaignId}/insights`;
 
-  return response.data?.data?.[0] || null;
+  const [summaryRes, dailyRes] = await Promise.allSettled([
+    axios.get(baseUrl, {
+      params: {
+        fields: 'impressions,reach,spend,clicks,cpc,cpm,ctr,frequency,actions,cost_per_action_type',
+        date_preset: cleanPreset,
+        access_token: token
+      }
+    }),
+    axios.get(baseUrl, {
+      params: {
+        fields: 'date_start,spend,impressions,reach,actions,cost_per_action_type',
+        date_preset: cleanPreset,
+        time_increment: 1,
+        access_token: token
+      }
+    })
+  ]);
+
+  if (summaryRes.status === 'rejected') {
+    throw summaryRes.reason;
+  }
+
+  const summary = summaryRes.value.data?.data?.[0] || null;
+  const dailySeries = dailyRes.status === 'fulfilled' ? (dailyRes.value.data?.data || []) : [];
+
+  if (!summary) return null;
+  return {
+    ...summary,
+    daily_series: dailySeries
+  };
 }
 
 /**
