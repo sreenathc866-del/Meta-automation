@@ -1803,6 +1803,26 @@
         });
     </script>
 
+    <!-- Campaign Ad Poster & Details Modal -->
+    <div id="ad-preview-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 10000; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeAdPreviewModal()">
+        <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 14px; width: 100%; max-width: 640px; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 24px 48px rgba(0,0,0,0.35); overflow: hidden;">
+            <div style="padding: 1rem 1.25rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
+                <div style="min-width: 0;">
+                    <h3 id="ad-preview-modal-title" style="margin: 0; font-size: 1.05rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">🖼️ Ad Poster &amp; Details</h3>
+                    <div id="ad-preview-modal-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 2px;">Campaign creative &amp; targeting</div>
+                </div>
+                <button type="button" onclick="closeAdPreviewModal()" style="background: transparent; border: none; color: var(--text-secondary); font-size: 1.25rem; cursor: pointer; padding: 4px 8px;">✕</button>
+            </div>
+            <div id="ad-preview-modal-body" style="padding: 1.2rem; overflow-y: auto; flex: 1;">
+                Loading ad poster...
+            </div>
+            <div style="padding: 0.85rem 1.25rem; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 8px; background: var(--bg-primary); flex-shrink: 0;">
+                <button type="button" id="ad-preview-refresh-btn" style="background: #3b82f6; color: white; border: none; padding: 7px 14px; border-radius: 7px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">🔄 Refresh</button>
+                <button type="button" onclick="closeAdPreviewModal()" style="background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); padding: 7px 14px; border-radius: 7px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Campaign Insights Modal -->
     <div id="insights-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9999; align-items: center; justify-content: center; padding: 1rem;" onclick="if(event.target===this) closeInsightsModal()">
         <div style="background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 12px; width: 100%; max-width: 560px; box-shadow: 0 20px 40px rgba(0,0,0,0.3); overflow: hidden;">
@@ -2117,7 +2137,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=65"></script>
+    <script src="app.js?v=66"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

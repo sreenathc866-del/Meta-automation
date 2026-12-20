@@ -2208,6 +2208,7 @@ function renderCampaignsTable() {
                 } else if (!c.published && !c.meta_campaign_id) {
                     actionBtns += `<button onclick="publishCampaign('${safeCampId}', this)" style="background: #2563eb; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">🚀 Publish to Meta</button>`;
                 }
+                actionBtns += `<button onclick="viewCampaignDetails('${safeCampId}')" style="background: transparent; color: #0ea5e9; border: 1px solid #0ea5e9; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">🖼️ View Ad</button>`;
                 actionBtns += `<button onclick="deleteCampaignDraft('${safeCampId}', this)" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;" title="Delete this draft">🗑️ Delete</button>`;
             } else {
                 if (statusUpper === 'ACTIVE') {
@@ -2215,6 +2216,7 @@ function renderCampaignsTable() {
                 } else {
                     actionBtns += `<button onclick="toggleCampaignStatus('${safeCampId}', 'ACTIVE', this)" style="background: #10b981; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 600; white-space: nowrap;">Resume</button>`;
                 }
+                actionBtns += `<button onclick="viewCampaignDetails('${safeCampId}')" style="background: transparent; color: #0ea5e9; border: 1px solid #0ea5e9; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">🖼️ View Ad</button>`;
                 actionBtns += `<button onclick="viewCampaignInsights('${safeCampId}')" style="background: transparent; color: #3b82f6; border: 1px solid #3b82f6; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">Insights</button>`;
             }
 
@@ -2239,7 +2241,7 @@ function renderCampaignsTable() {
 
             let imageThumb = '';
             if (c.imageUrl) {
-                imageThumb = `<img src="${c.imageUrl}" alt="Creative" style="width: 36px; height: 36px; border-radius: 5px; object-fit: cover; border: 1px solid var(--border-color); flex-shrink: 0;" onerror="this.style.display='none'">`;
+                imageThumb = `<img src="${escapeHtmlSafe(c.imageUrl)}" alt="Ad Poster" onclick="viewCampaignDetails('${safeCampId}')" title="Click to view ad poster" style="width: 40px; height: 40px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border-color); flex-shrink: 0; cursor: pointer;" onerror="this.style.display='none'">`;
             }
 
             tr.innerHTML = `
@@ -2248,7 +2250,7 @@ function renderCampaignsTable() {
                         ${imageThumb}
                         <div style="min-width: 0;">
                             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                <span style="color: var(--text-primary); font-size: 0.9rem; line-height: 1.25; font-weight: 700;">${displayName}</span>
+                                <span onclick="viewCampaignDetails('${safeCampId}')" style="color: var(--text-primary); font-size: 0.9rem; line-height: 1.25; font-weight: 700; cursor: pointer;" title="View Ad Poster & Details">${displayName}</span>
                                 ${typeBadge}
                             </div>
                             ${creativeSnippet}
@@ -3151,6 +3153,119 @@ async function toggleCampaignStatus(id, newStatus, btn) {
             btn.disabled = false;
             btn.innerText = newStatus === 'ACTIVE' ? 'Resume' : 'Pause';
         }
+    }
+}
+
+function closeAdPreviewModal() {
+    const modal = document.getElementById('ad-preview-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function formatCtaLabel(cta) {
+    const raw = String(cta || '').toUpperCase();
+    if (!raw) return 'Learn More';
+    if (raw.includes('WHATSAPP')) return '💬 Send WhatsApp Message';
+    return raw.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+
+async function viewCampaignDetails(id) {
+    if (!id) return;
+    const modal = document.getElementById('ad-preview-modal');
+    const titleEl = document.getElementById('ad-preview-modal-title');
+    const subEl = document.getElementById('ad-preview-modal-subtitle');
+    const bodyEl = document.getElementById('ad-preview-modal-body');
+    const refreshBtn = document.getElementById('ad-preview-refresh-btn');
+
+    const cachedCamp = (allCampaignsCache || []).find(c => String(c.meta_campaign_id || c.id) === String(id));
+    if (titleEl) titleEl.innerText = `🖼️ ${cachedCamp?.name || 'Ad Poster & Details'}`;
+    if (subEl) subEl.innerText = cachedCamp?.meta_campaign_id ? `Meta Campaign ID: ${cachedCamp.meta_campaign_id}` : `Campaign ID: ${id}`;
+    if (bodyEl) bodyEl.innerHTML = `<div style="text-align:center;padding:2.5rem;color:var(--text-secondary);">Loading ad poster & campaign details from Meta...</div>`;
+    if (modal) modal.style.display = 'flex';
+    if (refreshBtn) refreshBtn.onclick = () => viewCampaignDetails(id);
+
+    try {
+        const safeId = encodeURIComponent(String(id).trim());
+        const res = await fetch(`/api/ads/campaigns/${safeId}/details`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load campaign details');
+
+        const camp = data.campaign || {};
+        if (titleEl) titleEl.innerText = `🖼️ ${camp.name || 'Ad Poster & Details'}`;
+        if (subEl) {
+            const budgetLabel = Number(camp.dailyBudget) > 0 ? `₹${camp.dailyBudget}/day` : 'Account Budget';
+            subEl.innerText = `${camp.status || 'PAUSED'} · ${budgetLabel} · ID: ${camp.metaCampaignId || camp.id}`;
+        }
+
+        const ads = Array.isArray(camp.ads) ? camp.ads : [];
+        const adsHtml = ads.length > 0 ? ads.map((ad, idx) => {
+            const imgSrc = ad.imageUrl || ad.thumbnailUrl || '';
+            const posterBlock = imgSrc
+                ? `<div style="background: #0f172a; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-color); text-align: center;">
+                        <a href="${escapeHtmlSafe(imgSrc)}" target="_blank" rel="noopener" title="Open full poster in new tab">
+                            <img src="${escapeHtmlSafe(imgSrc)}" alt="Ad Poster" style="width: 100%; max-height: 360px; object-fit: contain; display: block; margin: 0 auto;" onerror="this.parentElement.innerHTML='<div style=\\'padding:2rem;color:#94a3b8;font-size:0.84rem;\\'>Poster preview unavailable</div>'">
+                        </a>
+                   </div>`
+                : `<div style="padding: 2rem; text-align: center; background: var(--bg-primary); border: 1px dashed var(--border-color); border-radius: 10px; color: var(--text-secondary); font-size: 0.85rem;">No poster image attached to this ad creative.</div>`;
+
+            return `
+                <div style="border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); padding: 12px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">Ad #${idx + 1}: ${escapeHtmlSafe(ad.adName || 'Ad Creative')}${ad.isVideo ? ' (Video)' : ''}</span>
+                        <span style="font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(59,130,246,0.12); color: #2563eb;">${escapeHtmlSafe(ad.adStatus || camp.status || 'PAUSED')}</span>
+                    </div>
+                    ${ad.primaryText ? `<div style="font-size: 0.86rem; color: var(--text-primary); line-height: 1.45; white-space: pre-wrap;">${escapeHtmlSafe(ad.primaryText)}</div>` : ''}
+                    ${posterBlock}
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
+                        <div style="min-width: 0; flex: 1;">
+                            <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">${escapeHtmlSafe(ad.headline || camp.name || 'Sponsored Ad')}</div>
+                            ${ad.description ? `<div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">${escapeHtmlSafe(ad.description)}</div>` : ''}
+                        </div>
+                        <span style="font-size: 0.76rem; font-weight: 700; padding: 5px 10px; border-radius: 6px; background: #00a884; color: #fff; white-space: nowrap;">${escapeHtmlSafe(formatCtaLabel(ad.ctaType))}</span>
+                    </div>
+                </div>
+            `;
+        }).join('') : `<div style="padding: 1.5rem; text-align: center; background: var(--bg-primary); border: 1px dashed var(--border-color); border-radius: 10px; color: var(--text-secondary); font-size: 0.86rem; margin-bottom: 12px;">No ad creative / poster found inside this campaign yet.</div>`;
+
+        const t = camp.targeting || {};
+        const locs = Array.isArray(t.locations) && t.locations.length ? t.locations.join(', ') : 'India / Broad';
+        const ints = Array.isArray(t.interests) && t.interests.length ? t.interests.join(', ') : 'All / Advantage+';
+        const startStr = camp.startTime ? new Date(camp.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Immediately';
+
+        bodyEl.innerHTML = `
+            ${adsHtml}
+            <div style="border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); padding: 12px;">
+                <div style="font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px;">What You Are Running</div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; font-size: 0.82rem;">
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Objective</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${escapeHtmlSafe(camp.objective || 'Meta Campaign')}</div>
+                    </div>
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Daily Budget</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${Number(camp.dailyBudget) > 0 ? `₹${camp.dailyBudget}/day` : 'Account Budget'}</div>
+                    </div>
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Locations</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${escapeHtmlSafe(locs)}</div>
+                    </div>
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Age &amp; Gender</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${escapeHtmlSafe(`${t.ageMin || 18}–${t.ageMax || 65}+ · ${t.genders || 'All'}`)}</div>
+                    </div>
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Started</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${escapeHtmlSafe(startStr)}</div>
+                    </div>
+                    <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.7rem; color: var(--text-secondary); font-weight: 600;">Interests</div>
+                        <div style="font-weight: 700; margin-top: 2px;">${escapeHtmlSafe(ints)}</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    } catch (err) {
+        console.error('Error loading campaign poster/details:', err);
+        bodyEl.innerHTML = `<div style="text-align:center;padding:2rem;color:#ef4444;font-weight:600;">⚠️ ${escapeHtmlSafe(err.message || 'Could not load ad poster from Meta.')}</div>`;
     }
 }
 
@@ -6359,6 +6474,8 @@ window.stopAndPreviewRecording = stopAndPreviewRecording;
 window.cancelVoiceRecording = cancelVoiceRecording;
 window.confirmSendVoiceRecording = confirmSendVoiceRecording;
 window.requestAppNotifications = requestAppNotifications;
+window.closeAdPreviewModal = closeAdPreviewModal;
+window.viewCampaignDetails = viewCampaignDetails;
 window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;
 window.toggleAi = toggleAi;

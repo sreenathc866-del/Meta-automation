@@ -196,12 +196,19 @@ router.get('/campaigns', async (req, res) => {
             b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
           }
 
+          const firstAd = mc.ads?.data?.[0];
+          const creativeInfo = metaAdsService.extractCreativeDetails(firstAd?.creative);
+
           return {
             id: mc.id,
             meta_campaign_id: mc.id,
             name: mc.name,
             destinationType: mc.objective || 'META_CAMPAIGN',
             dailyBudget: b,
+            imageUrl: creativeInfo.imageUrl || '',
+            headline: creativeInfo.headline || '',
+            primaryText: creativeInfo.primaryText || '',
+            ctaType: creativeInfo.ctaType || '',
             approved: true,
             published: true,
             status: mc.status || 'PAUSED',
@@ -237,6 +244,9 @@ router.get('/campaigns', async (req, res) => {
             ...c,
             status: live.status,
             dailyBudget: live.dailyBudget || c.dailyBudget,
+            imageUrl: c.imageUrl || live.imageUrl || '',
+            headline: c.headline || live.headline || '',
+            primaryText: c.primaryText || live.primaryText || '',
             source: 'META_LIVE'
           });
         } else {
@@ -543,6 +553,87 @@ router.get('/campaigns/:id/insights', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * 9. Fetch Full Ad Poster / Creative & Targeting Details for a Campaign
+ */
+router.get('/campaigns/:id/details', async (req, res) => {
+  try {
+    const { id } = req.params;
+    let stored = null;
+    let metaCampaignId = id;
+
+    try {
+      const campDoc = await db.collection('ad_campaigns').doc(id).get();
+      if (campDoc.exists) {
+        stored = { id: campDoc.id, ...campDoc.data() };
+        metaCampaignId = stored.meta_campaign_id || null;
+      } else {
+        const byMetaSnap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', id).limit(1).get();
+        if (!byMetaSnap.empty) {
+          const d = byMetaSnap.docs[0];
+          stored = { id: d.id, ...d.data() };
+          metaCampaignId = stored.meta_campaign_id || id;
+        }
+      }
+    } catch (dbErr) {
+      console.warn('[Ads Details] Firestore lookup skipped:', dbErr.message);
+    }
+
+    let liveDetails = null;
+    if (metaCampaignId && metaAdsService.isMetaAdsConfigured()) {
+      try {
+        liveDetails = await metaAdsService.getCampaignDetails(metaCampaignId);
+      } catch (metaErr) {
+        console.warn('[Ads Details] Meta Graph lookup warning:', metaErr.response?.data?.error?.message || metaErr.message);
+      }
+    }
+
+    if (!stored && !liveDetails) {
+      return res.status(404).json({ success: false, error: 'Campaign not found' });
+    }
+
+    const fallbackAds = [];
+    if (stored && (stored.imageUrl || stored.headline || stored.primaryText)) {
+      fallbackAds.push({
+        adId: stored.meta_ad_id || stored.id,
+        adName: stored.name || 'Ad Creative',
+        adStatus: stored.status || 'DRAFT',
+        imageUrl: stored.imageUrl || '',
+        headline: stored.headline || '',
+        primaryText: stored.primaryText || '',
+        ctaType: stored.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE',
+        destinationUrl: stored.websiteUrl || ''
+      });
+    }
+
+    const merged = {
+      id: stored?.id || liveDetails?.id || id,
+      metaCampaignId: metaCampaignId || liveDetails?.id || null,
+      name: liveDetails?.name || stored?.name || 'Untitled Campaign',
+      status: liveDetails?.status || stored?.status || 'DRAFT',
+      objective: liveDetails?.objective || stored?.destinationType || 'META_CAMPAIGN',
+      dailyBudget: liveDetails?.dailyBudget || stored?.dailyBudget || stored?.budget || 0,
+      createdTime: liveDetails?.createdTime || stored?.created_at || null,
+      startTime: liveDetails?.startTime || stored?.startDate || null,
+      stopTime: liveDetails?.stopTime || stored?.endDate || null,
+      ads: (liveDetails?.ads && liveDetails.ads.length > 0) ? liveDetails.ads : fallbackAds,
+      targeting: liveDetails?.targeting || {
+        ageMin: stored?.ageMin || 18,
+        ageMax: stored?.ageMax || 65,
+        genders: stored?.gender || 'ALL',
+        locations: Array.isArray(stored?.locations) ? stored.locations.map(l => typeof l === 'string' ? l : (l.name || l.key)) : (stored?.location ? [stored.location] : []),
+        interests: Array.isArray(stored?.interests) ? stored.interests.map(i => typeof i === 'string' ? i : (i.name || i.id)) : []
+      },
+      isLiveMeta: Boolean(metaCampaignId)
+    };
+
+    res.json({ success: true, campaign: merged });
+  } catch (err) {
+    console.error('[Ads Details Error]:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
