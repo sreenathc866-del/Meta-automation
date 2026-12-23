@@ -10,10 +10,17 @@ const path = require('path');
 const axios = require('axios');
 const { db, bucket } = require('../services/firebase');
 const metaAdsService = require('../services/meta-ads');
-const { getWhatsAppConfig } = require('../services/whatsapp-handler');
+const whatsappHandler = require('../services/whatsapp-handler');
+const { getWhatsAppConfig } = whatsappHandler;
 const envManager = require('../config/env-manager');
 const { sendSystemAlert } = require('../services/alert-notifier');
 const { generateAdCreatives } = require('../ai/ad-gemini');
+
+function notifyCampaignCacheChanged() {
+  if (typeof whatsappHandler.invalidateCampaignMatchCache === 'function') {
+    whatsappHandler.invalidateCampaignMatchCache();
+  }
+}
 
 // Helper to verify admin token/session if configured (extensible for Firebase auth headers)
 function checkAuth(req, res, next) {
@@ -353,12 +360,15 @@ router.get('/campaigns', async (req, res) => {
             b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
           }
 
-          const firstAd = mc.ads?.data?.[0];
+          const adsArr = mc.ads?.data || [];
+          const firstAd = adsArr[0];
           const creativeInfo = metaAdsService.extractCreativeDetails(firstAd?.creative);
 
           return {
             id: mc.id,
             meta_campaign_id: mc.id,
+            meta_ad_id: firstAd?.id || null,
+            meta_ad_ids: adsArr.map(a => a.id).filter(Boolean),
             name: mc.name,
             destinationType: mc.objective || 'META_CAMPAIGN',
             dailyBudget: b,
@@ -366,6 +376,8 @@ router.get('/campaigns', async (req, res) => {
             headline: creativeInfo.headline || '',
             primaryText: creativeInfo.primaryText || '',
             ctaType: creativeInfo.ctaType || '',
+            welcomeMessage: creativeInfo.welcomeMessage || '',
+            prefilledMessage: creativeInfo.prefilledMessage || '',
             approved: true,
             published: true,
             status: mc.status || 'PAUSED',
@@ -401,9 +413,13 @@ router.get('/campaigns', async (req, res) => {
             ...c,
             status: live.status,
             dailyBudget: live.dailyBudget || c.dailyBudget,
+            meta_ad_id: c.meta_ad_id || live.meta_ad_id || null,
+            meta_ad_ids: Array.isArray(live.meta_ad_ids) && live.meta_ad_ids.length > 0 ? live.meta_ad_ids : (c.meta_ad_ids || []),
             imageUrl: c.imageUrl || live.imageUrl || '',
             headline: c.headline || live.headline || '',
             primaryText: c.primaryText || live.primaryText || '',
+            welcomeMessage: c.welcomeMessage || live.welcomeMessage || '',
+            prefilledMessage: c.prefilledMessage || live.prefilledMessage || '',
             source: 'META_LIVE'
           });
         } else {
@@ -438,6 +454,7 @@ router.post('/campaigns/draft', async (req, res) => {
     };
 
     const docRef = await db.collection('ad_campaigns').add(campaignData);
+    notifyCampaignCacheChanged();
     res.json({ success: true, id: docRef.id, campaign: { id: docRef.id, ...campaignData } });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -455,15 +472,31 @@ router.put('/campaigns/:id/live', async (req, res) => {
 
     try {
       const snap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', String(id)).get();
+      const syncPayload = {
+        ...(req.body || {}),
+        meta_campaign_id: String(id),
+        updated_at: new Date().toISOString()
+      };
+      if (req.body?.adId) syncPayload.meta_ad_id = String(req.body.adId);
+      if (result?.adId && !syncPayload.meta_ad_id) syncPayload.meta_ad_id = String(result.adId);
+      if (result?.adSetId) syncPayload.meta_adset_id = String(result.adSetId);
+      if (result?.creativeId) syncPayload.meta_creative_id = String(result.creativeId);
+      delete syncPayload.adSetId;
+      delete syncPayload.adId;
+
       if (!snap.empty) {
-        const syncPayload = {
-          ...(req.body || {}),
-          updated_at: new Date().toISOString()
-        };
-        delete syncPayload.adSetId;
-        delete syncPayload.adId;
         await Promise.all(snap.docs.map(doc => doc.ref.update(syncPayload)));
+      } else {
+        await db.collection('ad_campaigns').add({
+          ...syncPayload,
+          published: true,
+          approved: true,
+          status: 'PAUSED',
+          source: 'META_LIVE',
+          created_at: new Date().toISOString()
+        });
       }
+      notifyCampaignCacheChanged();
     } catch (syncErr) {
       console.warn('[Meta Ads] Firestore sync warning on live update:', syncErr.message);
     }
@@ -486,6 +519,7 @@ router.put('/campaigns/:id', async (req, res) => {
     };
 
     await db.collection('ad_campaigns').doc(id).update(updates);
+    notifyCampaignCacheChanged();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -665,6 +699,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       published_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     });
+    notifyCampaignCacheChanged();
 
     res.json({
       success: true,
@@ -855,15 +890,23 @@ router.get('/campaigns/:id/details', async (req, res) => {
       });
     }
 
+    const liveFirstAd = liveDetails?.ads?.[0] || null;
     const merged = {
       id: stored?.id || liveDetails?.id || id,
       metaCampaignId: metaCampaignId || liveDetails?.id || null,
+      adSetId: liveDetails?.adSetId || stored?.meta_adset_id || null,
+      adId: liveDetails?.adId || stored?.meta_ad_id || liveFirstAd?.adId || null,
+      pageId: liveDetails?.pageId || stored?.pageId || null,
+      rawTargeting: liveDetails?.rawTargeting || stored?.targeting || null,
+      aiProfileId: stored?.aiProfileId || '',
+      aiProfileName: stored?.aiProfileName || '',
+      advantageMusic: Boolean(stored?.advantageMusic),
       name: liveDetails?.name || stored?.name || 'Untitled Campaign',
       status: liveDetails?.status || stored?.status || 'DRAFT',
       objective: liveDetails?.objective || stored?.destinationType || 'META_CAMPAIGN',
       dailyBudget: liveDetails?.dailyBudget || stored?.dailyBudget || stored?.budget || 0,
-      welcomeMessage: stored?.welcomeMessage || '',
-      prefilledMessage: stored?.prefilledMessage || '',
+      welcomeMessage: stored?.welcomeMessage || liveFirstAd?.welcomeMessage || '',
+      prefilledMessage: stored?.prefilledMessage || liveFirstAd?.prefilledMessage || '',
       createdTime: liveDetails?.createdTime || stored?.created_at || null,
       startTime: liveDetails?.startTime || stored?.startDate || null,
       stopTime: liveDetails?.stopTime || stored?.endDate || null,
@@ -878,7 +921,7 @@ router.get('/campaigns/:id/details', async (req, res) => {
       isLiveMeta: Boolean(metaCampaignId)
     };
 
-    res.json({ success: true, campaign: merged });
+    res.json({ success: true, campaign: merged, details: merged });
   } catch (err) {
     console.error('[Ads Details Error]:', err);
     res.status(500).json({ success: false, error: err.message });

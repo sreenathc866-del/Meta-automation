@@ -641,6 +641,33 @@ async function createAd(adAccountId, {
   return response.data;
 }
 
+const adIdToCampaignCache = new Map();
+
+/**
+ * Resolve a Meta Ad ID (from Click-to-WhatsApp referral.source_id) to its parent Meta Campaign ID.
+ */
+async function getAdCampaignId(adId) {
+  const cleanId = String(adId || '').trim();
+  if (!cleanId) return null;
+  if (adIdToCampaignCache.has(cleanId)) return adIdToCampaignCache.get(cleanId);
+
+  const token = getMetaAccessToken();
+  if (!token) return null;
+  try {
+    const res = await axios.get(`${getGraphBaseUrl()}/${cleanId}`, {
+      params: {
+        fields: 'id,campaign_id,name',
+        access_token: token
+      }
+    });
+    const campaignId = res.data?.campaign_id ? String(res.data.campaign_id) : null;
+    if (campaignId) adIdToCampaignCache.set(cleanId, campaignId);
+    return campaignId;
+  } catch (err) {
+    return null;
+  }
+}
+
 /**
  * Fetch all campaigns directly from Meta Graph API
  */
@@ -705,15 +732,30 @@ function extractCreativeDetails(creative) {
     || videoData.call_to_action?.value?.link
     || '';
 
+  let welcomeMessage = '';
+  let prefilledMessage = '';
+  const rawPwm = linkData.page_welcome_message || videoData.page_welcome_message;
+  if (rawPwm) {
+    try {
+      const pwm = typeof rawPwm === 'string' ? JSON.parse(rawPwm) : rawPwm;
+      welcomeMessage = pwm?.text_format?.message?.text || '';
+      prefilledMessage = pwm?.text_format?.autofill_message?.text || '';
+    } catch (e) {}
+  }
+
   return {
     creativeId: creative.id || null,
     imageUrl,
+    imageHash: linkData.image_hash || videoData.image_hash || '',
+    videoId: videoData.video_id || '',
     thumbnailUrl: creative.thumbnail_url || imageUrl,
     primaryText,
     headline,
     description,
     ctaType,
     destinationUrl,
+    welcomeMessage,
+    prefilledMessage,
     isVideo: Boolean(videoData.video_id)
   };
 }
@@ -1046,6 +1088,7 @@ module.exports = {
   getCampaignInsights,
   getCampaignDetails,
   extractCreativeDetails,
+  getAdCampaignId,
   getLeadDetails,
   getLiveCampaigns
 };

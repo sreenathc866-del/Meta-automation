@@ -960,7 +960,8 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       followup_at,
       followup_done,
       last_call_outcome,
-      notes
+      notes,
+      ai_profile_id
     } = req.body || {};
     const updates = {};
 
@@ -1052,6 +1053,22 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       updates.followup_done = true;
     }
     if (notes !== undefined) updates.crm_notes = String(notes).trim().slice(0, 500);
+    if (ai_profile_id !== undefined) {
+      const cleanProfId = String(ai_profile_id || '').trim();
+      if (!cleanProfId) {
+        updates.ai_profile_id = null;
+        updates.ai_profile_name = null;
+        updates.ai_profile_auto_discover = true;
+      } else {
+        const prof = aiProfilesService.getProfile(cleanProfId);
+        if (!prof) {
+          return res.status(400).json({ error: `AI Training profile "${cleanProfId}" not found.` });
+        }
+        updates.ai_profile_id = prof.id;
+        updates.ai_profile_name = prof.name;
+        updates.ai_profile_auto_discover = false;
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields provided to update.' });

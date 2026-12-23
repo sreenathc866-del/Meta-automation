@@ -335,9 +335,13 @@
             </div>
 
             <div class="action-footer">
-                <div class="action-top-bar">
+                <div class="action-top-bar" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <button id="ai-toggle-btn" class="primary-btn ai-toggle-btn" onclick="toggleAi()">⏸ Pause AI (10m)</button>
                     <span id="ai-status-hint" style="font-size: 0.75rem; color: var(--text-secondary); opacity: 0.8;">Bot will auto-reply</span>
+                    <span id="chat-lead-ai-badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; white-space: nowrap;"></span>
+                    <select id="chat-lead-ai-profile" onchange="changeCurrentLeadAiProfile(this.value)" title="AI Training Profile replying to this customer" style="display: none; margin-left: auto; max-width: 195px; padding: 4px 8px; font-size: 0.74rem; font-weight: 600; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer;">
+                        <option value="">🤖 Auto-Detect Training</option>
+                    </select>
                 </div>
                 <div class="action-controls">
                     <!-- Media upload support -->
@@ -880,6 +884,13 @@
                                     <div style="font-size: 0.72rem; color: var(--text-secondary);">Customize the automated greeting &amp; pre-filled customer message inside WhatsApp.</div>
                                 </div>
                                 <button type="button" onclick="openWaDestPreviewModal()" style="background: rgba(37, 211, 102, 0.14); color: #059669; border: 1px solid rgba(37, 211, 102, 0.4); border-radius: 7px; padding: 5px 10px; font-size: 0.76rem; font-weight: 700; cursor: pointer; white-space: nowrap;">👁️ Preview</button>
+                            </div>
+                            <div style="margin-bottom: 10px;">
+                                <label for="camp-ai-profile-id" style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">🤖 AI Training Profile (Auto-Reply for This Ad)</label>
+                                <select id="camp-ai-profile-id" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; font-weight: 600; box-sizing: border-box;">
+                                    <option value="">Auto / Global Active Profile</option>
+                                </select>
+                                <div style="font-size: 0.71rem; color: var(--text-secondary); margin-top: 3px;">AI training that automatically answers customers coming from this ad (via Welcome Message, Pre-filled Message, or ad referral).</div>
                             </div>
                             <div style="margin-bottom: 8px;">
                                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -2239,7 +2250,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=80"></script>
+    <script src="app.js?v=82"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

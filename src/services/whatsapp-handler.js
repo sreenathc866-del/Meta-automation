@@ -1,13 +1,121 @@
 const { db, bucket } = require('./firebase');
 const { searchOqulixKnowledge } = require('../rag/search');
-const { generateWhatsAppResponse } = require('../ai/whatsapp-gemini');
-const { getActiveProfile } = require('./ai-profiles');
+const { generateWhatsAppResponse, classifyAndCasualDiscoveryReply } = require('../ai/whatsapp-gemini');
+const { getActiveProfile, getActiveProfileId, listProfiles, getProfile } = require('./ai-profiles');
 const { sendSystemAlert } = require('./alert-notifier');
 const envManager = require('../config/env-manager');
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 const FormData = require('form-data');
+
+// Cache ad_campaigns for fast multi-campaign AI routing on incoming webhooks
+let cachedCampaignsForMatch = [];
+let cachedCampaignsFetchedAt = 0;
+const CAMPAIGN_MATCH_CACHE_TTL_MS = 30 * 1000;
+
+function invalidateCampaignMatchCache() {
+  cachedCampaignsFetchedAt = 0;
+}
+
+function normalizeMatchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function getCampaignsForMatching() {
+  const now = Date.now();
+  if (cachedCampaignsFetchedAt > 0 && (now - cachedCampaignsFetchedAt) < CAMPAIGN_MATCH_CACHE_TTL_MS) {
+    return cachedCampaignsForMatch;
+  }
+  try {
+    const snap = await db.collection('ad_campaigns').get();
+    const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    list.sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0));
+    cachedCampaignsForMatch = list;
+    cachedCampaignsFetchedAt = now;
+    return list;
+  } catch (err) {
+    return cachedCampaignsForMatch;
+  }
+}
+
+async function matchCampaignForIncoming({ incomingMessage, referralData, lead }) {
+  const camps = await getCampaignsForMatching();
+  if (!Array.isArray(camps) || camps.length === 0) return null;
+
+  const adIdCandidates = [referralData?.source_id, lead?.ad_id].filter(Boolean).map(String);
+
+  // 1. Exact Ad ID or Campaign ID match from Meta Click-to-WhatsApp referral
+  if (adIdCandidates.length > 0) {
+    const direct = camps.find(c =>
+      adIdCandidates.includes(String(c.meta_ad_id || '')) ||
+      (Array.isArray(c.meta_ad_ids) && c.meta_ad_ids.some(aid => adIdCandidates.includes(String(aid)))) ||
+      adIdCandidates.includes(String(c.meta_campaign_id || '')) ||
+      adIdCandidates.includes(String(c.id || ''))
+    );
+    if (direct) return direct;
+
+    // Resolve Ad ID -> parent Campaign ID via Meta Graph API (cached)
+    if (referralData?.source_id) {
+      try {
+        const metaAdsService = require('./meta-ads');
+        const resolvedCampId = await metaAdsService.getAdCampaignId(referralData.source_id);
+        if (resolvedCampId) {
+          const byParent = camps.find(c => String(c.meta_campaign_id || '') === resolvedCampId || String(c.id || '') === resolvedCampId);
+          if (byParent) return byParent;
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 2. Previously matched campaign pinned on lead (only when no new conflicting referral arrived)
+  if (!referralData && lead?.matched_campaign_id) {
+    const persisted = camps.find(c => String(c.meta_campaign_id || c.id) === String(lead.matched_campaign_id));
+    if (persisted) return persisted;
+  }
+
+  // 3. Meta referral headline / body text match
+  const refHeadline = normalizeMatchText(referralData?.headline);
+  const refBody = normalizeMatchText(referralData?.body);
+  if (refHeadline.length >= 6 || refBody.length >= 8) {
+    const byHeadline = camps.find(c => {
+      const ch = normalizeMatchText(c.headline);
+      const cp = normalizeMatchText(c.primaryText);
+      if (refHeadline.length >= 6 && ch && (ch === refHeadline || ch.includes(refHeadline) || refHeadline.includes(ch))) return true;
+      if (refBody.length >= 8 && cp && (cp === refBody || cp.includes(refBody) || refBody.includes(cp))) return true;
+      return false;
+    });
+    if (byHeadline) return byHeadline;
+  }
+
+  // 4. Customer message matching a Campaign's Pre-filled Customer Message (or Welcome Message)
+  const normIn = normalizeMatchText(incomingMessage);
+  if (normIn.length >= 5) {
+    const matches = camps.filter(c => {
+      const pre = normalizeMatchText(c.prefilledMessage);
+      const wel = normalizeMatchText(c.welcomeMessage);
+      if (pre.length >= 5 && (pre === normIn || (pre.length >= 10 && (normIn.includes(pre) || pre.includes(normIn))))) return true;
+      if (wel.length >= 12 && (wel === normIn || normIn.includes(wel))) return true;
+      return false;
+    });
+    if (matches.length === 1) {
+      return matches[0];
+    }
+    if (matches.length > 1) {
+      // Safe disambiguation: if all matching campaigns point to the same AI profile, return the first match
+      const profileIds = new Set(matches.map(m => m.aiProfileId || '').filter(Boolean));
+      if (profileIds.size === 1) {
+        return matches[0];
+      }
+    }
+  }
+
+  return null;
+}
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 // Cache Meta media IDs for local sample files (Meta media IDs stay valid ~30 days; refresh every 20 days)
@@ -663,11 +771,53 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     markMessageAsRead(messageId).catch(() => {});
   }
 
-  // Check active AI training profile
-  const activeProfile = getActiveProfile();
-  if (!activeProfile) {
+  // Check active AI training profile & resolve multi-campaign or organic discovery routing
+  const globalActiveProfile = getActiveProfile();
+  const { profiles: allProfiles } = listProfiles();
+  const matchedCampaign = await matchCampaignForIncoming({ incomingMessage, referralData, lead });
+
+  let targetProfile = null;
+  let isOrganicDiscoveryMode = false;
+
+  if (matchedCampaign && matchedCampaign.aiProfileId) {
+    targetProfile = getProfile(matchedCampaign.aiProfileId);
+  }
+
+  if (!targetProfile) {
+    const hasReferralOrCampaign = Boolean(referralData || matchedCampaign);
+    const hasManualOrLockedProfile = Boolean(lead && lead.ai_profile_id && lead.ai_profile_auto_discover !== true);
+
+    if (!hasReferralOrCampaign && !hasManualOrLockedProfile && Array.isArray(allProfiles) && allProfiles.length >= 2) {
+      // Organic / direct customer without ad attribution: chat casually first & auto-pick the best training profile
+      isOrganicDiscoveryMode = true;
+    } else if (hasManualOrLockedProfile) {
+      targetProfile = getProfile(lead.ai_profile_id) || globalActiveProfile;
+    } else {
+      targetProfile = globalActiveProfile;
+    }
+  }
+
+  // Respect "Pause All AI" (when no campaign explicitly overrides the AI profile)
+  if (!globalActiveProfile && !(matchedCampaign && matchedCampaign.aiProfileId && targetProfile)) {
     console.log(`[WhatsApp] All AI training profiles are currently PAUSED. Skipping AI auto-reply for ${phoneNumber}.`);
     return;
+  }
+
+  if (!isOrganicDiscoveryMode && !targetProfile) {
+    console.log(`[WhatsApp] No active AI profile resolved. Skipping AI auto-reply for ${phoneNumber}.`);
+    return;
+  }
+
+  if (matchedCampaign && lead) {
+    lead.matched_campaign_id = matchedCampaign.meta_campaign_id || matchedCampaign.id || lead.matched_campaign_id || null;
+    lead.matched_campaign_name = matchedCampaign.name || matchedCampaign.headline || lead.matched_campaign_name || null;
+    if (matchedCampaign.welcomeMessage) lead.matched_welcome_message = matchedCampaign.welcomeMessage;
+    if (matchedCampaign.prefilledMessage) lead.matched_prefilled_message = matchedCampaign.prefilledMessage;
+  }
+  if (targetProfile && lead) {
+    lead.ai_profile_id = targetProfile.id;
+    lead.ai_profile_name = targetProfile.name;
+    lead.ai_profile_auto_discover = false;
   }
 
   // Instant personalized greeting for simple greetings (hi, hello, hey, hlo, good morning, etc.)
@@ -685,7 +835,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       !/^\+?\d{6,15}$/.test(strippedName);
 
     const displayName = isActualName ? strippedName : 'there';
-    const brandName = activeProfile.businessName || envManager.getEnv('COMPANY_NAME') || activeProfile.name || 'our team';
+    const brandName = (targetProfile && (targetProfile.businessName || targetProfile.name)) || envManager.getEnv('COMPANY_NAME') || 'our team';
 
     let greetingPrefix = 'Hi';
     if (timeGreetingMatch) {
@@ -704,7 +854,6 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     let instantReply = '';
     if (withinCooldown) {
       if (timeGreetingMatch && !prevGreeting.sentTimeGreeting) {
-        // Customer sent hi/hello earlier, now sent Good morning/etc. -> reply ONLY the time greeting
         instantReply = `${greetingPrefix} ${displayName}!`;
         prevGreeting.sentTimeGreeting = true;
       } else {
@@ -712,7 +861,17 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         return;
       }
     } else {
-      instantReply = `${greetingPrefix} ${displayName}! Welcome to ${brandName}.`;
+      if (isOrganicDiscoveryMode) {
+        // Organic casual greeting: ask what they are looking for without locking to a single campaign/profile
+        instantReply = `${greetingPrefix} ${displayName}! How can I help you today?`;
+      } else if (matchedCampaign && matchedCampaign.welcomeMessage) {
+        const cleanWel = String(matchedCampaign.welcomeMessage).trim();
+        instantReply = /^(hi|hello|hey|welcome)/i.test(cleanWel)
+          ? cleanWel
+          : `${greetingPrefix} ${displayName}! ${cleanWel}`;
+      } else {
+        instantReply = `${greetingPrefix} ${displayName}! Welcome to ${brandName}.`;
+      }
       recentGreetingStateByPhone.set(phoneNumber, {
         lastGreetingAt: nowMs,
         sentTimeGreeting: Boolean(timeGreetingMatch)
@@ -729,23 +888,68 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         wamid: wamid || null,
         timestamp: new Date().toISOString()
       }).catch(() => {});
+
+      const greetLeadUpdates = {};
+      if (targetProfile) {
+        greetLeadUpdates.ai_profile_id = targetProfile.id;
+        greetLeadUpdates.ai_profile_name = targetProfile.name;
+        greetLeadUpdates.ai_profile_auto_discover = false;
+      }
+      if (matchedCampaign) {
+        greetLeadUpdates.matched_campaign_id = matchedCampaign.meta_campaign_id || matchedCampaign.id || null;
+        greetLeadUpdates.matched_campaign_name = matchedCampaign.name || matchedCampaign.headline || null;
+        if (matchedCampaign.welcomeMessage) greetLeadUpdates.matched_welcome_message = matchedCampaign.welcomeMessage;
+        if (matchedCampaign.prefilledMessage) greetLeadUpdates.matched_prefilled_message = matchedCampaign.prefilledMessage;
+      }
+      if (Object.keys(greetLeadUpdates).length > 0) {
+        greetLeadUpdates.updated_at = new Date().toISOString();
+        await db.collection('leads').doc(lead.id).update(greetLeadUpdates).catch(() => {});
+      }
     }
     return;
   }
 
-  // 2. RAG Search (only use autorickshaw knowledge.md if autorickshaw profile is active)
-  let context = '';
-  if (activeProfile.id === 'autorickshaw_ads') {
-    console.log(`[WhatsApp] Searching company knowledge base...`);
-    context = await searchOqulixKnowledge(incomingMessage);
+  let responseText = '';
+  let leadData = {};
+
+  if (isOrganicDiscoveryMode && !targetProfile) {
+    console.log(`[WhatsApp Discovery] Evaluating organic message against ${allProfiles.length} saved AI profiles...`);
+    const discovery = await classifyAndCasualDiscoveryReply(incomingMessage, allProfiles, formattedHistory, audioData, lead);
+    if (discovery.selected_profile_id) {
+      const resolvedDiscovered = getProfile(discovery.selected_profile_id);
+      if (resolvedDiscovered) {
+        targetProfile = resolvedDiscovered;
+        isOrganicDiscoveryMode = false;
+        if (lead) {
+          lead.ai_profile_id = targetProfile.id;
+          lead.ai_profile_name = targetProfile.name;
+          lead.ai_profile_auto_discover = false;
+        }
+        console.log(`[WhatsApp Discovery] Matched organic lead to profile "${targetProfile.name}" (${targetProfile.id})!`);
+      }
+    }
+
+    if (!targetProfile) {
+      // Customer is still chatting casually / exploring -> keep casual discovery conversation open
+      responseText = discovery.casual_response_text || '';
+      leadData = { lead_score: 20, score_tier: 'LOW', urgency: 'LOW', human_needed: false };
+    }
   }
 
-  // 3. Gemini AI Response & Lead Qualification (with full conversation memory & Senior Sales Executive persona)
-  console.log(`[WhatsApp] Generating AI response using active profile "${activeProfile.name}"...`);
-  const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead);
-  
-  const responseText = aiResult.response_text;
-  const leadData = aiResult.lead_data || {};
+  if (targetProfile) {
+    // 2. RAG Search (only use autorickshaw knowledge.md if autorickshaw profile is selected)
+    let context = '';
+    if (targetProfile.id === 'autorickshaw_ads') {
+      console.log(`[WhatsApp] Searching company knowledge base...`);
+      context = await searchOqulixKnowledge(incomingMessage);
+    }
+
+    // 3. Gemini AI Response & Lead Qualification using campaign-matched or discovered profile
+    console.log(`[WhatsApp] Generating AI response using profile "${targetProfile.name}" (${targetProfile.id})${matchedCampaign ? ` [Campaign: ${matchedCampaign.name || matchedCampaign.id}]` : ''}...`);
+    const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead, targetProfile);
+    responseText = aiResult.response_text;
+    leadData = aiResult.lead_data || {};
+  }
 
   console.log(`[WhatsApp] AI Response: "${responseText}"`);
   console.log(`[WhatsApp] Extracted Lead Data:`, leadData);
@@ -758,13 +962,13 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.log(`[WhatsApp] AI Response was empty. Skipping sending to WhatsApp.`);
   }
 
-  // 4b. Automatically send sample photos ONLY when customer asks for photos/demo OR shows buying interest (75+ score)
+  // 4b. Automatically send sample photos ONLY when selected profile enables sample photos & customer asks/shows 75+ intent
   const effectiveScore = leadData.lead_score !== undefined
     ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
     : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
   const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|demo|display|lightboard|brochure|rate\s*card|models?|look\s*like|kanikk\w*)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ|കാണിക്ക|മോഡൽ)/.test(incomingMessage);
-  const wantsPhotos = activeProfile.sendSamplePhotos && (
+  const wantsPhotos = Boolean(targetProfile && targetProfile.sendSamplePhotos) && (
     explicitPhotoRequest ||
     leadData.send_sample_photos ||
     (effectiveScore >= 75 && !alreadySent)
@@ -778,14 +982,14 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         const isLocalBase = !rawBase || /localhost|127\.0\.0\.1/i.test(rawBase);
         const baseUrl = isLocalBase ? 'https://meta-automation-9mr8.onrender.com' : rawBase.replace(/\/+$/, '');
         let sampleEntries = [];
-        if (Array.isArray(activeProfile.sampleImages) && activeProfile.sampleImages.length > 0) {
-          sampleEntries = activeProfile.sampleImages
+        if (Array.isArray(targetProfile.sampleImages) && targetProfile.sampleImages.length > 0) {
+          sampleEntries = targetProfile.sampleImages
             .filter(Boolean)
             .map(img => ({
               displayUrl: img,
               sendUrl: img.startsWith('http') ? img : `${baseUrl}${img}`
             }));
-        } else if (activeProfile.id === 'autorickshaw_ads') {
+        } else if (targetProfile.id === 'autorickshaw_ads') {
           sampleEntries = [{
             displayUrl: '/images/autoads_screen_live.jpg',
             sendUrl: `${baseUrl}/images/autoads_screen_live.jpg`
@@ -841,10 +1045,24 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         timestamp: new Date().toISOString()
       });
 
-      const updates = {
-        ai_profile_id: activeProfile.id,
-        ai_profile_name: activeProfile.name
-      };
+      const updates = {};
+      if (targetProfile) {
+        updates.ai_profile_id = targetProfile.id;
+        updates.ai_profile_name = targetProfile.name;
+        updates.ai_profile_auto_discover = false;
+      }
+      if (matchedCampaign) {
+        updates.matched_campaign_id = matchedCampaign.meta_campaign_id || matchedCampaign.id || null;
+        updates.matched_campaign_name = matchedCampaign.name || matchedCampaign.headline || null;
+        if (matchedCampaign.welcomeMessage) updates.matched_welcome_message = matchedCampaign.welcomeMessage;
+        if (matchedCampaign.prefilledMessage) updates.matched_prefilled_message = matchedCampaign.prefilledMessage;
+        updates.source = 'META_CTWA_AD';
+      }
+      if (referralData?.source_id && referralData.source_id !== lead.ad_id) {
+        updates.ad_id = referralData.source_id;
+        updates.ad_headline = referralData.headline || lead.ad_headline || null;
+        updates.source = 'META_CTWA_AD';
+      }
       if (leadData.customer_name && !isGenericLeadName(leadData.customer_name) && isGenericLeadName(lead.customer_name)) {
         updates.customer_name = String(leadData.customer_name).trim();
       }
@@ -917,5 +1135,6 @@ module.exports = {
   sendWhatsAppMedia,
   recallWhatsAppMessage,
   getWhatsAppConfig,
-  setDetectedBaseUrl
+  setDetectedBaseUrl,
+  invalidateCampaignMatchCache
 };

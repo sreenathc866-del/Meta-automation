@@ -993,6 +993,18 @@ function renderConversationMessages(messages) {
         }
     }
     updateToggleBtn();
+
+    const activeLead = allLeadsCache.find(l => l.id === currentLeadId);
+    if (activeLead && (activeLead.ad_id || activeLead.matched_campaign_id || activeLead.source === 'META_CTWA_AD')) {
+        const adTitle = activeLead.matched_campaign_name || activeLead.ad_headline || 'Click-to-WhatsApp Meta Ad';
+        const adBanner = document.createElement('div');
+        adBanner.style.cssText = 'align-self: center; max-width: 90%; background: rgba(255,255,255,0.92); color: #334155; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 12px; font-size: 0.74rem; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.06); margin-bottom: 4px;';
+        adBanner.innerHTML = `<div style="font-weight: 700; color: #1e40af;">📣 Customer clicked Meta Ad: ${escapeHtmlSafe(adTitle)}</div>`
+            + (activeLead.matched_welcome_message
+                ? `<div style="margin-top: 3px; color: #047857;">💬 Welcome Message shown on WhatsApp: “${escapeHtmlSafe(activeLead.matched_welcome_message)}”</div>`
+                : '');
+        chatWindow.appendChild(adBanner);
+    }
     
     let lastDateKey = '';
     let currentDayGroup = null;
@@ -1099,6 +1111,7 @@ async function loadLeadDetail(lead) {
     
     // Update menu text & icon for called status
     updateMenuCalledState(isLeadCalled);
+    syncChatAiProfileSelector(lead);
     
     // Populate drawer details
     document.getElementById('drawer-name').innerText = lead.customer_name || 'Unknown User';
@@ -1151,6 +1164,95 @@ function updateToggleBtn() {
         }
     }
 }
+
+async function populateCampaignAiProfiles(selectedId = '') {
+    const sel = document.getElementById('camp-ai-profile-id');
+    if (!sel) return;
+    if (!Array.isArray(aiProfilesCache) || aiProfilesCache.length === 0) {
+        try {
+            const res = await fetch('/api/admin/ai-profiles');
+            const data = await res.json();
+            if (data.success && Array.isArray(data.profiles)) {
+                aiProfilesCache = data.profiles;
+                currentActiveAiProfileId = data.activeProfileId || null;
+            }
+        } catch (e) {}
+    }
+    const prevVal = selectedId || sel.value || '';
+    sel.innerHTML = `<option value="">Auto / Global Active Profile</option>`;
+    (aiProfilesCache || []).forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.innerText = `🤖 ${p.name}${p.businessName ? ` (${p.businessName})` : ''}`;
+        sel.appendChild(opt);
+    });
+    if (prevVal) sel.value = prevVal;
+}
+
+async function syncChatAiProfileSelector(lead) {
+    const sel = document.getElementById('chat-lead-ai-profile');
+    const badge = document.getElementById('chat-lead-ai-badge');
+    if (!sel || !lead) return;
+
+    const isFromAd = Boolean(lead.ad_id || lead.matched_campaign_id || lead.source === 'META_CTWA_AD');
+    if (isFromAd) {
+        // Ad customers are locked to that ad's training — do NOT show multi-profile options on Ad leads
+        sel.style.display = 'none';
+        if (badge) {
+            const label = lead.ai_profile_name || lead.matched_campaign_name || '';
+            if (label) {
+                badge.innerText = `📣 Ad · ${label}`;
+                badge.style.display = 'inline-block';
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+        return;
+    }
+
+    if (badge) badge.style.display = 'none';
+    sel.style.display = 'inline-block';
+
+    if (!Array.isArray(aiProfilesCache) || aiProfilesCache.length === 0) {
+        try {
+            const res = await fetch('/api/admin/ai-profiles');
+            const data = await res.json();
+            if (data.success && Array.isArray(data.profiles)) {
+                aiProfilesCache = data.profiles;
+                currentActiveAiProfileId = data.activeProfileId || null;
+            }
+        } catch (e) {}
+    }
+    sel.innerHTML = `<option value="">🤖 Auto-Detect Training</option>`;
+    (aiProfilesCache || []).forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.innerText = `🤖 ${p.name}`;
+        sel.appendChild(opt);
+    });
+    const currentId = lead.ai_profile_auto_discover ? '' : (lead.ai_profile_id || '');
+    sel.value = currentId;
+}
+
+async function changeCurrentLeadAiProfile(profileId) {
+    if (!currentLeadId) return;
+    try {
+        const res = await fetch(`/api/admin/leads/${encodeURIComponent(currentLeadId)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ai_profile_id: profileId || null })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed to update AI profile');
+        if (data.lead) {
+            const idx = allLeadsCache.findIndex(l => l.id === currentLeadId);
+            if (idx >= 0) allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
+        }
+    } catch (err) {
+        alert('Could not switch AI training profile for this chat: ' + err.message);
+    }
+}
+window.changeCurrentLeadAiProfile = changeCurrentLeadAiProfile;
 
 async function toggleAi() {
     if (!currentLeadId) return;
@@ -1645,6 +1747,18 @@ async function sendAdminReply() {
             if (!isAiPaused) {
                 isAiPaused = true;
                 updateToggleBtn();
+
+    const activeLead = allLeadsCache.find(l => l.id === currentLeadId);
+    if (activeLead && (activeLead.ad_id || activeLead.matched_campaign_id || activeLead.source === 'META_CTWA_AD')) {
+        const adTitle = activeLead.matched_campaign_name || activeLead.ad_headline || 'Click-to-WhatsApp Meta Ad';
+        const adBanner = document.createElement('div');
+        adBanner.style.cssText = 'align-self: center; max-width: 90%; background: rgba(255,255,255,0.92); color: #334155; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 12px; font-size: 0.74rem; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.06); margin-bottom: 4px;';
+        adBanner.innerHTML = `<div style="font-weight: 700; color: #1e40af;">📣 Customer clicked Meta Ad: ${escapeHtmlSafe(adTitle)}</div>`
+            + (activeLead.matched_welcome_message
+                ? `<div style="margin-top: 3px; color: #047857;">💬 Welcome Message shown on WhatsApp: “${escapeHtmlSafe(activeLead.matched_welcome_message)}”</div>`
+                : '');
+        chatWindow.appendChild(adBanner);
+    }
             }
         } else {
             if (tickSpan) tickSpan.innerText = '❌';
@@ -1841,6 +1955,18 @@ async function uploadFileToWhatsApp(file, type) {
             if (!isAiPaused) {
                 isAiPaused = true;
                 updateToggleBtn();
+
+    const activeLead = allLeadsCache.find(l => l.id === currentLeadId);
+    if (activeLead && (activeLead.ad_id || activeLead.matched_campaign_id || activeLead.source === 'META_CTWA_AD')) {
+        const adTitle = activeLead.matched_campaign_name || activeLead.ad_headline || 'Click-to-WhatsApp Meta Ad';
+        const adBanner = document.createElement('div');
+        adBanner.style.cssText = 'align-self: center; max-width: 90%; background: rgba(255,255,255,0.92); color: #334155; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 12px; font-size: 0.74rem; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.06); margin-bottom: 4px;';
+        adBanner.innerHTML = `<div style="font-weight: 700; color: #1e40af;">📣 Customer clicked Meta Ad: ${escapeHtmlSafe(adTitle)}</div>`
+            + (activeLead.matched_welcome_message
+                ? `<div style="margin-top: 3px; color: #047857;">💬 Welcome Message shown on WhatsApp: “${escapeHtmlSafe(activeLead.matched_welcome_message)}”</div>`
+                : '');
+        chatWindow.appendChild(adBanner);
+    }
             }
             
             // Update bubble text to show it sent
@@ -2261,11 +2387,15 @@ function renderCampaignsTable() {
             };
             const friendlyDest = destLabelMap[displayDest] || displayDest;
 
+            const aiProfileBadge = (c.aiProfileName || c.aiProfileId)
+                ? `<span class="campaign-live-badge" style="background: #eef2ff; color: #4338ca; border-color: #c7d2fe;">🤖 ${escapeHtmlSafe(c.aiProfileName || c.aiProfileId)}</span>`
+                : '';
+
             const typeBadge = isDraft
-                ? `<span class="campaign-draft-badge">📝 LOCAL DRAFT</span>`
+                ? `<span class="campaign-draft-badge">📝 LOCAL DRAFT</span>${aiProfileBadge}`
                 : (statusUpper === 'ACTIVE'
-                    ? `<span class="campaign-live-badge" style="background: #dcfce7; color: #15803d; border-color: #86efac;">🟢 LIVE META</span>`
-                    : `<span class="campaign-live-badge" style="background: #f1f5f9; color: #475569; border-color: #cbd5e1;">⏸️ META PAUSED</span>`);
+                    ? `<span class="campaign-live-badge" style="background: #dcfce7; color: #15803d; border-color: #86efac;">🟢 LIVE META</span>${aiProfileBadge}`
+                    : `<span class="campaign-live-badge" style="background: #f1f5f9; color: #475569; border-color: #cbd5e1;">⏸️ META PAUSED</span>${aiProfileBadge}`);
 
             let creativeSnippet = '';
             if (c.headline || c.primaryText) {
@@ -2793,8 +2923,9 @@ function openNewCampaignModal() {
         setTimeout(() => initAudienceMap(), 200);
     }
 
-    // Populate WhatsApp phone numbers from connected page
+    // Populate WhatsApp phone numbers from connected page & saved AI profiles
     populateWhatsAppNumbers();
+    populateCampaignAiProfiles('');
 }
 
 function syncLeafletMapWithLocation(loc) {
@@ -3345,6 +3476,7 @@ function editCampaignDraft(id) {
     document.getElementById('campaign-modal').style.display = 'flex';
     detectUserGeoContext();
     populateWhatsAppNumbers();
+    populateCampaignAiProfiles(draft.aiProfileId || '');
     validateWelcomeMessage();
     validateCampaignCreativeFields();
     validateBudgetField();
@@ -3363,10 +3495,10 @@ async function editLiveCampaign(id) {
     try {
         const res = await fetch(`/api/ads/campaigns/${encodeURIComponent(id)}/details`);
         const data = await res.json();
-        if (!res.ok || !data.details) {
+        const details = data.details || data.campaign;
+        if (!res.ok || !details) {
             throw new Error(data.error || 'Failed to load live campaign details');
         }
-        const details = data.details;
 
         editingLiveCampaignId = String(id);
         editingCampaignDraftId = null;
@@ -3427,8 +3559,11 @@ async function editLiveCampaign(id) {
         }
         onDestinationChange(inferredDest);
 
-        setVal('camp-welcome-message', firstAd.welcomeMessage || 'Hi! Please let us know how we can help you.');
-        setVal('camp-prefilled-message', firstAd.prefilledMessage || 'Hello! Can I get more info on this?');
+        setVal('camp-welcome-message', details.welcomeMessage || firstAd.welcomeMessage || 'Hi! Please let us know how we can help you.');
+        setVal('camp-prefilled-message', details.prefilledMessage || firstAd.prefilledMessage || 'Hello! Can I get more info on this?');
+        const musicChkLive = document.getElementById('camp-advantage-music');
+        if (musicChkLive) musicChkLive.checked = Boolean(details.advantageMusic);
+        populateCampaignAiProfiles(details.aiProfileId || '');
 
         const budgetVal = details.dailyBudget || 500;
         setVal('camp-budget', budgetVal);
@@ -4307,12 +4442,18 @@ async function saveCampaignDraft() {
 
     const welcomeMessage = (document.getElementById('camp-welcome-message')?.value || '').trim();
     const prefilledMessage = (document.getElementById('camp-prefilled-message')?.value || '').trim();
+    const aiProfileEl = document.getElementById('camp-ai-profile-id');
+    const aiProfileId = (aiProfileEl?.value || '').trim();
+    const selectedAiProf = aiProfileId ? (aiProfilesCache || []).find(p => p.id === aiProfileId) : null;
+    const aiProfileName = selectedAiProf ? selectedAiProf.name : '';
 
     const campaignPayload = {
         name,
         primaryText,
         headline,
         description,
+        aiProfileId,
+        aiProfileName,
         mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
         imageUrl,
         imageHash: uploadedAdImageHash,

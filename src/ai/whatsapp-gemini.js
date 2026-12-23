@@ -139,6 +139,9 @@ function buildCustomerMemoryBlock(lead) {
     lines.push(`- Current Lead Score: ${s}/100 (${tier})`);
   }
   if (lead.ad_headline) lines.push(`- Ad They Clicked: ${lead.ad_headline}`);
+  if (lead.matched_campaign_name) lines.push(`- Campaign They Came From: ${lead.matched_campaign_name}`);
+  if (lead.matched_welcome_message) lines.push(`- Ad Welcome Greeting Shown: ${lead.matched_welcome_message}`);
+  if (lead.matched_prefilled_message) lines.push(`- Ad Pre-filled Message: ${lead.matched_prefilled_message}`);
   if (lines.length === 0) return '';
   return `\nKNOWN CUSTOMER MEMORY (DO NOT RE-ASK THESE):\n${lines.join('\n')}\n`;
 }
@@ -150,11 +153,12 @@ function buildCustomerMemoryBlock(lead) {
  * @param {Array} conversationHistory - Array of previous { role, text } objects.
  * @param {Object|null} audioData - Optional voice note payload { mimeType, base64 }.
  * @param {Object|null} lead - Optional existing lead record for persistent conversation memory.
+ * @param {Object|null} overrideProfile - Optional campaign-matched or discovered AI training profile.
  * @returns {Promise<Object>} - Contains { response_text, lead_data }
  */
-async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null) {
+async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null, overrideProfile = null) {
   try {
-    const activeProfile = getActiveProfile();
+    const activeProfile = overrideProfile || getActiveProfile();
     const businessTitle = activeProfile?.businessName || activeProfile?.name || 'the company';
     const trainingInstructions = activeProfile?.instructions || `Represent ${businessTitle} professionally on WhatsApp.`;
     const memoryBlock = buildCustomerMemoryBlock(lead);
@@ -310,7 +314,104 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
   }
 }
 
+/**
+ * Organic Discovery & Smart AI Profile Selector:
+ * When a customer messages directly without clicking an ad and no AI training profile is assigned yet,
+ * either chats casually to understand what they want OR selects the best matching AI training profile.
+ */
+async function classifyAndCasualDiscoveryReply(incomingMessage, allProfiles = [], conversationHistory = [], audioData = null, lead = null) {
+  try {
+    if (!isGeminiConfigured() || !Array.isArray(allProfiles) || allProfiles.length === 0) {
+      return { selected_profile_id: null, confidence: 'LOW', detected_language: 'English', casual_response_text: '' };
+    }
+
+    const profilesSummary = allProfiles.map((p) => {
+      const desc = String(p.description || '').trim();
+      const snippet = String(p.instructions || '').replace(/\s+/g, ' ').slice(0, 420);
+      return `- Profile ID: "${p.id}"\n  Name: ${p.name}\n  Brand: ${p.businessName || ''}\n  Focus: ${desc || 'N/A'}\n  Summary: ${snippet}`;
+    }).join('\n\n');
+
+    const cleanName = (lead?.customer_name && !/^(unknown|whatsapp customer|customer|user)/i.test(lead.customer_name))
+      ? String(lead.customer_name).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim()
+      : '';
+
+    const systemInstruction = `You are a warm, smart human receptionist & sales coordinator on WhatsApp helping match customers to the right product/service team.
+
+AVAILABLE AI TRAINING PROFILES IN OUR COMPANY:
+${profilesSummary}
+
+YOUR JOB ON THIS MESSAGE:
+1. Detect the customer's exact language/script in \`detected_language\` (e.g. "Malayalam", "Manglish", "English", "Hindi", "Tamil").
+2. Read the customer's message and conversation history carefully:
+   - IF the customer shows interest in or asks about ANY product, service, pricing, demo, or topic covered by one of our profiles -> set \`selected_profile_id\` to that EXACT Profile ID (one of: ${allProfiles.map(p => `"${p.id}"`).join(', ')}) and \`confidence\` to "HIGH" or "MEDIUM". (You can leave \`casual_response_text\` short or empty because the full trained specialist profile will immediately generate the detailed reply.)
+   - IF the customer has NOT made clear what they want yet (e.g. casual greeting, small talk, "who is this?", "sughamano?", or asking broadly "what all services do you have?") -> set \`selected_profile_id\` to null and \`confidence\` to "LOW", and write \`casual_response_text\`:
+     * Be friendly, natural, casual human text (1 to 2 short sentences max, NO emojis).
+     * Reply strictly in \`detected_language\` (Malayalam script for Malayalam, Manglish for Manglish, English for English, etc.).
+     * If they simply ask what services/products we offer, briefly mention our main offerings in 1 natural sentence and ask which one they are looking for!
+     * Customer name if known: ${cleanName || 'not provided yet'}.`;
+
+    const contents = [];
+    let historyToUse = [...conversationHistory].slice(-8);
+    while (historyToUse.length > 0 && historyToUse[0].role !== 'user') {
+      historyToUse.shift();
+    }
+    for (const msg of historyToUse) {
+      contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] });
+    }
+
+    const finalParts = [];
+    if (audioData) {
+      finalParts.push({ text: 'Customer sent a voice message. Understand what they want, pick selected_profile_id if clear, otherwise reply casually in their exact language.' });
+      finalParts.push({ inlineData: { mimeType: audioData.mimeType, data: audioData.base64 } });
+    } else {
+      finalParts.push({ text: incomingMessage });
+    }
+    contents.push({ role: 'user', parts: finalParts });
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        detected_language: { type: 'STRING' },
+        selected_profile_id: { type: 'STRING', nullable: true },
+        confidence: { type: 'STRING', enum: ['HIGH', 'MEDIUM', 'LOW'] },
+        casual_response_text: { type: 'STRING' }
+      },
+      required: ['detected_language', 'confidence', 'casual_response_text']
+    };
+
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: getGeminiModel(),
+      contents,
+      config: {
+        systemInstruction,
+        temperature: 0.3,
+        maxOutputTokens: 220,
+        responseMimeType: 'application/json',
+        responseSchema: schema
+      }
+    });
+
+    const parsed = JSON.parse(response.text);
+    const validIds = new Set(allProfiles.map(p => p.id));
+    const matchedId = (parsed.selected_profile_id && validIds.has(parsed.selected_profile_id))
+      ? parsed.selected_profile_id
+      : null;
+
+    return {
+      detected_language: parsed.detected_language || 'English',
+      selected_profile_id: matchedId,
+      confidence: parsed.confidence || 'LOW',
+      casual_response_text: parsed.casual_response_text || ''
+    };
+  } catch (err) {
+    console.warn('[WhatsApp Discovery] Classifier warning:', err.message);
+    return { selected_profile_id: null, confidence: 'LOW', detected_language: 'English', casual_response_text: '' };
+  }
+}
+
 module.exports = {
   generateWhatsAppResponse,
+  classifyAndCasualDiscoveryReply,
   SENIOR_SALES_EXECUTIVE_CORE_PROMPT
 };
