@@ -29,9 +29,12 @@ Language detection is your highest communication priority.
 MALAYALAM COMMUNICATION:
 Use natural, everyday Kerala Malayalam.
 Avoid robotic Malayalam translations, unnatural textbook Malayalam, overly formal Malayalam, or awkward Malayalam-English combinations.
+- Whenever the customer writes in Malayalam script, speaks Malayalam on a voice note, or asks to reply/explain "in Malayalam" / "Malayalathil", reply in genuine Kerala Malayalam script (മലയാളം Unicode letters ONLY — NOT Manglish!).
+- Use Manglish (Latin letters) ONLY when the customer themselves types Malayalam words in English letters AND has NOT asked for Malayalam.
+- NEVER mix Hindi/Devanagari characters (like निश्चित) into Malayalam or Manglish words.
 Examples:
-- Customer: "ഇത് എത്ര രൂപയാണ്?" -> Natural reply: "ഇതിന് ₹____ ആണ് വില. നിങ്ങൾക്ക് ഇതിന്റെ കൂടുതൽ details അറിയണോ?"
-- Customer: "Price ethra aanu?" -> Natural reply: "ഇതിന് ₹____ ആണ് price. നിങ്ങൾക്ക് ഏത് option ആണ് നോക്കുന്നത്?" (or matching Manglish if customer writes in Manglish).
+- Customer: "ഇത് എത്ര രൂപയാണ്?" or Voice Note in Malayalam or "Tell me in Malayalam" -> Natural reply: "തീർച്ചയായും, ഇതിന് ₹____ ആണ് വില. നിങ്ങൾക്ക് ഇതിന്റെ കൂടുതൽ details അറിയണോ?"
+- Customer: "Price ethra aanu?" -> Natural reply: "Ithinu ₹____ aanu price. Ningalkk ethu option aanu nokkunnathu?"
 
 # 2. CUSTOMER UNDERSTANDING
 
@@ -213,10 +216,11 @@ CONVERSATION STATE:
 CRITICAL LANGUAGE ENFORCEMENT (HIGHEST PRIORITY):
 - Even if the Business & Product Knowledge above is written in English, NEVER copy English sentences verbatim to a Malayalam or Manglish customer.
 - First identify the customer's exact language/script in \`detected_language\`:
-  - Malayalam script (e.g. "ഇത് എത്ര രൂപയാണ്?") -> reply in natural everyday Kerala Malayalam script.
-  - Manglish (Malayalam words in English letters, e.g. "Price ethra aanu?", "Kochi il ethra auto und?", "details para") -> reply in natural everyday Kerala Manglish (Malayalam written in English letters, e.g. "Oru autorickshaw-inu 1 month-inu ₹2,000-um 2 months-inu ₹3,500-um aanu rate...").
+  - Malayalam script (e.g. "ഇത് എത്ര രൂപയാണ്?"), OR voice note spoken in Malayalam, OR customer explicitly asks "in Malayalam" / "tell in Malayalam" / "Malayalathil" -> set \`detected_language\` = "Malayalam" and reply strictly in natural everyday Kerala Malayalam Unicode script (മലയാളം letters like "തീർച്ചയായും, ഞാൻ details പറഞ്ഞുതരാം..."). Do NOT convert spoken Malayalam or explicit "in Malayalam" requests into Manglish!
+  - Manglish (ONLY when the customer types Malayalam words in English letters, e.g. "Price ethra aanu?", "Kochi il ethra auto und?", "details para" and has NOT asked for Malayalam) -> set \`detected_language\` = "Manglish" and reply in clean Manglish (pure English alphabet ONLY).
   - Pure English -> reply in natural conversational English.
   - Hindi / Tamil -> reply naturally in that same language/script.
+- STRICT SCRIPT INTEGRITY: NEVER mix Hindi/Devanagari characters inside a Malayalam or Manglish message.
 
 OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
 - Output ONLY valid JSON matching the schema.
@@ -240,7 +244,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
     const finalParts = [];
     if (audioData) {
       finalParts.push({
-        text: "The customer sent a WhatsApp voice message. Listen closely to what they say (it may be in Malayalam, Manglish, English, Hindi, or Tamil). Detect their language and reply naturally like a Senior Sales Executive in that exact language."
+        text: "The customer sent a WhatsApp voice message. Listen closely to what they say (it may be in Malayalam, English, Hindi, or Tamil). IMPORTANT: If they speak Malayalam or ask you to tell/explain in Malayalam, set detected_language to 'Malayalam' and write your entire reply in pure Kerala Malayalam Unicode script (മലയാളം letters like 'തീർച്ചയായും...'), NOT Manglish. NEVER mix Devanagari/Hindi characters into Malayalam."
       });
       finalParts.push({
         inlineData: {
@@ -335,6 +339,16 @@ Inspect EVERY detail if this is a UPI / GPay / PhonePe / Paytm / bank payment sc
         });
 
         const jsonOutput = JSON.parse(response.text);
+        if (jsonOutput && jsonOutput.response_text) {
+          jsonOutput.response_text = await enforceCleanScriptReply({
+            ai,
+            modelName,
+            text: jsonOutput.response_text,
+            detectedLanguage: jsonOutput.detected_language,
+            incomingMessage,
+            hasAudio: Boolean(audioData)
+          });
+        }
         return jsonOutput;
       } catch (error) {
         if (!isGeminiConfigured()) {
@@ -421,7 +435,7 @@ YOUR JOB ON THIS MESSAGE:
 
     const finalParts = [];
     if (audioData) {
-      finalParts.push({ text: 'Customer sent a voice message. Understand what they want, pick selected_profile_id if clear, otherwise reply casually in their exact language.' });
+      finalParts.push({ text: 'Customer sent a voice message. Understand what they want, pick selected_profile_id if clear, otherwise reply casually in their exact language. If they speak Malayalam or ask for Malayalam, use pure Kerala Malayalam Unicode script (മലയാളം), NOT Manglish or Devanagari.' });
       finalParts.push({ inlineData: { mimeType: audioData.mimeType, data: audioData.base64 } });
     } else if (imageData && imageData.base64 && imageData.mimeType) {
       finalParts.push({ text: `Customer sent an image (${incomingMessage || ''}). Understand which product/profile it relates to (or if it is a payment screenshot/poster) and pick selected_profile_id if clear.` });
@@ -461,15 +475,71 @@ YOUR JOB ON THIS MESSAGE:
       ? parsed.selected_profile_id
       : null;
 
+    let casualText = parsed.casual_response_text || '';
+    if (!matchedId && casualText) {
+      casualText = await enforceCleanScriptReply({
+        ai,
+        modelName: getGeminiModel(),
+        text: casualText,
+        detectedLanguage: parsed.detected_language,
+        incomingMessage,
+        hasAudio: Boolean(audioData)
+      });
+    }
+
     return {
       detected_language: parsed.detected_language || 'English',
       selected_profile_id: matchedId,
       confidence: parsed.confidence || 'LOW',
-      casual_response_text: parsed.casual_response_text || ''
+      casual_response_text: casualText
     };
   } catch (err) {
     console.warn('[WhatsApp Discovery] Classifier warning:', err.message);
     return { selected_profile_id: null, confidence: 'LOW', detected_language: 'English', casual_response_text: '' };
+  }
+}
+
+async function enforceCleanScriptReply({ ai, modelName, text, detectedLanguage, incomingMessage, hasAudio }) {
+  const raw = String(text || '').trim();
+  if (!raw) return raw;
+
+  const langLower = String(detectedLanguage || '').trim().toLowerCase();
+  const explicitMalayalamReq =
+    /\b(in\s+malayalam|tell\s+(?:me\s+)?(?:in\s+)?malayalam|speak\s+malayalam|malayalam\s+(?:il|lo|la|paray\w*)|malayalathil\w*)\b/i.test(incomingMessage || '') ||
+    /മലയാളത്തിൽ/.test(incomingMessage || '');
+  const wantsManglishExplicitly = /\b(manglish|english\s+letters)\b/i.test(incomingMessage || '');
+
+  const hasMalayalamChars = /[\u0D00-\u0D7F]/.test(raw);
+  const hasDevanagariChars = /[\u0900-\u097F]/.test(raw);
+  const isHindiReply = /hindi|marathi|sanskrit|nepali/.test(langLower);
+
+  // Voice notes in Malayalam or explicit Malayalam requests should always be in Malayalam script (not Manglish!)
+  const wantsMalayalamScript = !wantsManglishExplicitly && (
+    explicitMalayalamReq ||
+    (langLower === 'malayalam') ||
+    (hasAudio && langLower === 'manglish')
+  );
+
+  const needsRewrite =
+    (wantsMalayalamScript && (!hasMalayalamChars || hasDevanagariChars)) ||
+    (!isHindiReply && hasDevanagariChars);
+
+  if (!needsRewrite) return raw;
+
+  try {
+    const modePrompt = wantsMalayalamScript
+      ? `Rewrite this exact WhatsApp message cleanly in natural everyday Kerala Malayalam script (pure മലയാളം Unicode characters). Keep numbers, ₹ prices, and product/tech terms like WhatsApp, Meta Ads, CRM, AI, QR code clear, do NOT use Manglish transliteration for Malayalam sentences, do NOT add emojis, and NEVER output any Hindi/Devanagari characters:\n\n${raw}`
+      : `Remove or fix any accidental Hindi/Devanagari script characters in this reply while keeping the exact meaning, prices, and tone unchanged (no emojis):\n\n${raw}`;
+
+    const fixRes = await ai.models.generateContent({
+      model: modelName,
+      contents: [{ role: 'user', parts: [{ text: modePrompt }] }],
+      config: { temperature: 0.2, maxOutputTokens: 350 }
+    });
+    const fixed = String(fixRes.text || '').trim();
+    return fixed || raw;
+  } catch (rewriteErr) {
+    return raw.replace(/[\u0900-\u097F]+/g, '').trim() || raw;
   }
 }
 
