@@ -169,17 +169,19 @@ function getActiveProfile() {
   return getProfile(activeId);
 }
 
-function saveProfile({ id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, activate = false }) {
+function saveProfile({ id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, paymentQrImage, activate = false }) {
   ensureProfilesDir();
   const safeId = sanitizeProfileId(id || name);
   const filePath = path.join(PROFILES_DIR, `${safeId}.json`);
 
-  // Preserve existing sampleImages if not explicitly passed
+  // Preserve existing sampleImages & paymentQrImage if not explicitly passed
   let existingSampleImages = [];
+  let existingPaymentQr = '';
   if (fs.existsSync(filePath)) {
     try {
       const prev = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       if (Array.isArray(prev.sampleImages)) existingSampleImages = prev.sampleImages;
+      if (prev.paymentQrImage) existingPaymentQr = String(prev.paymentQrImage);
     } catch (e) {}
   }
 
@@ -192,6 +194,7 @@ function saveProfile({ id, name, businessName, description, instructions, sendSa
     instructions: String(instructions || '').trim(),
     sendSamplePhotos: Boolean(sendSamplePhotos),
     sampleImages: Array.isArray(sampleImages) ? sampleImages : existingSampleImages,
+    paymentQrImage: paymentQrImage !== undefined ? String(paymentQrImage || '').trim() : existingPaymentQr,
     updatedAt: new Date().toISOString()
   };
 

@@ -142,6 +142,8 @@ function buildCustomerMemoryBlock(lead) {
   if (lead.matched_campaign_name) lines.push(`- Campaign They Came From: ${lead.matched_campaign_name}`);
   if (lead.matched_welcome_message) lines.push(`- Ad Welcome Greeting Shown: ${lead.matched_welcome_message}`);
   if (lead.matched_prefilled_message) lines.push(`- Ad Pre-filled Message: ${lead.matched_prefilled_message}`);
+  if (lead.payment_verified) lines.push(`- Payment Status: VERIFIED PAID (UTR: ${lead.payment_utr || 'confirmed'})`);
+  if (lead.qr_sent) lines.push(`- Payment QR Already Sent: YES`);
   if (lines.length === 0) return '';
   return `\nKNOWN CUSTOMER MEMORY (DO NOT RE-ASK THESE):\n${lines.join('\n')}\n`;
 }
@@ -154,9 +156,10 @@ function buildCustomerMemoryBlock(lead) {
  * @param {Object|null} audioData - Optional voice note payload { mimeType, base64 }.
  * @param {Object|null} lead - Optional existing lead record for persistent conversation memory.
  * @param {Object|null} overrideProfile - Optional campaign-matched or discovered AI training profile.
+ * @param {Object|null} imageData - Optional image / payment screenshot payload { mimeType, base64 }.
  * @returns {Promise<Object>} - Contains { response_text, lead_data }
  */
-async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null, overrideProfile = null) {
+async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null, overrideProfile = null, imageData = null) {
   try {
     const activeProfile = overrideProfile || getActiveProfile();
     const businessTitle = activeProfile?.businessName || activeProfile?.name || 'the company';
@@ -213,6 +216,16 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
           data: audioData.base64
         }
       });
+    } else if (imageData && imageData.base64 && imageData.mimeType) {
+      finalParts.push({
+        text: `The customer sent this image on WhatsApp (${incomingMessage || 'no caption'}). Inspect EVERY visible detail closely (especially if it is a UPI / GPay / PhonePe / Paytm / bank payment screenshot): read exact Amount paid, Receiver / UPI ID, Payment Status (Completed / Success vs Failed / Pending / Cancelled), Transaction / UTR ID, Date/Time, and Sender Name. Verify strictly against the payment & verification rules in ACTIVE BUSINESS & PRODUCT KNOWLEDGE above. Set payment_verified=true ONLY if it clearly shows a COMPLETED successful payment matching the required amount and receiver/UPI ID; otherwise set payment_verified=false if it is invalid/pending/failed/wrong details, or null if unrelated to payment.`
+      });
+      finalParts.push({
+        inlineData: {
+          mimeType: imageData.mimeType,
+          data: imageData.base64
+        }
+      });
     } else {
       finalParts.push({ text: incomingMessage });
     }
@@ -233,16 +246,22 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
           type: "OBJECT",
           properties: {
             customer_name: { type: "STRING", nullable: true },
+            company_name: { type: "STRING", nullable: true },
             business_type: { type: "STRING", nullable: true },
             service_required: { type: "STRING", nullable: true },
             requirements: { type: "STRING", nullable: true },
+            contact_phone: { type: "STRING", nullable: true },
+            email: { type: "STRING", nullable: true },
             budget: { type: "STRING", nullable: true },
             timeline: { type: "STRING", nullable: true },
             urgency: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW", "UNKNOWN"] },
             lead_score: { type: "INTEGER", description: "Numeric purchase-intent score from 0 to 100. 75-100 = HIGH, 45-74 = MEDIUM, 0-44 = LOW." },
             score_tier: { type: "STRING", enum: ["HIGH", "MEDIUM", "LOW"] },
-            human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, has a HIGH score (75+) ready-to-buy signal, needs management approval/discount, has a complex complaint, or asks for details missing from the knowledge base." },
-            send_sample_photos: { type: "BOOLEAN", description: "True ONLY if the customer explicitly asks for photos/images/samples/rate card OR shows clear interest to buy/book (lead_score >= 75). Do NOT set true for casual greetings or basic questions." }
+            human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, has a HIGH score (75+) ready-to-buy signal, just sent a verified payment, shared onboarding details, needs management approval, or asks for details missing from the knowledge base." },
+            send_sample_photos: { type: "BOOLEAN", description: "True ONLY if the customer explicitly asks for photos/poster/brochure/samples OR shows buying interest (lead_score >= 75). Do NOT set true for casual greetings." },
+            send_payment_qr: { type: "BOOLEAN", description: "True ONLY when the customer explicitly says they are ready to pay/buy right now OR asks for the QR code / UPI / payment details. NEVER set true during early questions or casual browsing." },
+            payment_verified: { type: "BOOLEAN", nullable: true, description: "True ONLY if customer sent a genuine completed UPI/bank payment screenshot matching the required amount and receiver/UPI ID; false if payment failed/pending/wrong details; null if no payment screenshot was sent." },
+            payment_utr: { type: "STRING", nullable: true, description: "Transaction ID or UTR reference extracted from a verified payment screenshot." }
           },
           required: ["urgency", "lead_score", "score_tier", "human_needed"]
         }
@@ -268,7 +287,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
           config: {
             systemInstruction: systemInstruction,
             temperature: 0.35, // Natural human-like sales phrasing while keeping strict JSON extraction
-            maxOutputTokens: 350,
+            maxOutputTokens: 450,
             responseMimeType: "application/json",
             responseSchema: responseSchema,
           }
@@ -319,7 +338,7 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
  * When a customer messages directly without clicking an ad and no AI training profile is assigned yet,
  * either chats casually to understand what they want OR selects the best matching AI training profile.
  */
-async function classifyAndCasualDiscoveryReply(incomingMessage, allProfiles = [], conversationHistory = [], audioData = null, lead = null) {
+async function classifyAndCasualDiscoveryReply(incomingMessage, allProfiles = [], conversationHistory = [], audioData = null, lead = null, imageData = null) {
   try {
     if (!isGeminiConfigured() || !Array.isArray(allProfiles) || allProfiles.length === 0) {
       return { selected_profile_id: null, confidence: 'LOW', detected_language: 'English', casual_response_text: '' };
@@ -363,6 +382,9 @@ YOUR JOB ON THIS MESSAGE:
     if (audioData) {
       finalParts.push({ text: 'Customer sent a voice message. Understand what they want, pick selected_profile_id if clear, otherwise reply casually in their exact language.' });
       finalParts.push({ inlineData: { mimeType: audioData.mimeType, data: audioData.base64 } });
+    } else if (imageData && imageData.base64 && imageData.mimeType) {
+      finalParts.push({ text: `Customer sent an image (${incomingMessage || ''}). Understand which product/profile it relates to (or if it is a payment screenshot/poster) and pick selected_profile_id if clear.` });
+      finalParts.push({ inlineData: { mimeType: imageData.mimeType, data: imageData.base64 } });
     } else {
       finalParts.push({ text: incomingMessage });
     }

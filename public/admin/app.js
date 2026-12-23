@@ -1061,8 +1061,13 @@ function renderConversationMessages(messages) {
             const url = msg.message.replace('[Audio] ', '');
             contentHtml = `👨‍💻 Admin: 🎤 Audio<br><audio controls src="${url}" style="margin-top:5px; width: 220px;"></audio>`;
         } else if (msg.message && msg.message.startsWith('[Image] ')) {
-            const url = msg.message.replace('[Image] ', '');
-            contentHtml = `👨‍💻 Admin: 🖼️ Image<br><img src="${url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;" />`;
+            const rawImgPart = msg.message.replace('[Image] ', '');
+            const [imgUrlPart, ...captionParts] = rawImgPart.split(' | Caption: ');
+            const cleanUrl = (imgUrlPart || '').trim();
+            const capText = captionParts.join(' | Caption: ').trim();
+            const imgLabel = msg.sender === 'customer' ? '📷 Photo' : (msg.sender === 'ai' ? '🖼️ Photo' : '👨‍💻 Admin: 🖼️ Image');
+            const capHtml = capText ? `<div style="margin-top:4px;font-size:0.84rem;">${capText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>` : '';
+            contentHtml = `${imgLabel}<br><img src="${cleanUrl}" style="margin-top:5px; max-width: 220px; border-radius: 6px;" />${capHtml}`;
         } else if (msg.message && msg.message.startsWith('[Video] ')) {
             const url = msg.message.replace('[Video] ', '');
             contentHtml = `👨‍💻 Admin: 🎥 Video<br><video controls src="${url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;"></video>`;
@@ -5586,6 +5591,8 @@ function editAiProfile(profileId) {
     document.getElementById('ai-prof-desc').value = p.description || '';
     document.getElementById('ai-prof-photos').checked = Boolean(p.sendSamplePhotos);
     setEditorSampleImages(p.sampleImages || []);
+    const qrInput = document.getElementById('ai-prof-qr');
+    if (qrInput) qrInput.value = p.paymentQrImage || '';
     const statusEl = document.getElementById('ai-prof-photos-status');
     if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = p.instructions || '';
@@ -5599,6 +5606,8 @@ function startNewAiProfile() {
     document.getElementById('ai-prof-desc').value = '';
     document.getElementById('ai-prof-photos').checked = false;
     setEditorSampleImages([]);
+    const qrInput = document.getElementById('ai-prof-qr');
+    if (qrInput) qrInput.value = '';
     const statusEl = document.getElementById('ai-prof-photos-status');
     if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = `You are a real, skilled human sales consultant chatting on WhatsApp.
@@ -5678,6 +5687,7 @@ async function saveAiProfile(activate) {
     const businessName = document.getElementById('ai-prof-business').value.trim();
     const description = document.getElementById('ai-prof-desc').value.trim();
     const sendSamplePhotos = document.getElementById('ai-prof-photos').checked;
+    const paymentQrImage = (document.getElementById('ai-prof-qr')?.value || '').trim();
     const instructions = document.getElementById('ai-prof-instructions').value.trim();
     let sampleImages = undefined;
     try {
@@ -5694,7 +5704,7 @@ async function saveAiProfile(activate) {
         const res = await fetch('/api/admin/ai-profiles', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id, name, businessName, description, sendSamplePhotos, sampleImages, instructions, activate })
+            body: JSON.stringify({ id, name, businessName, description, sendSamplePhotos, sampleImages, paymentQrImage, instructions, activate })
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Failed to save profile');

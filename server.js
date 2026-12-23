@@ -531,7 +531,7 @@ async function handleMetaWebhook(req, res) {
                 const customerName = contact.profile?.name || 'WhatsApp Customer';
 
                 for (const msg of value.messages) {
-                  if (msg.type === "text" || msg.type === "audio" || msg.type === "button" || msg.type === "interactive") {
+                  if (msg.type === "text" || msg.type === "audio" || msg.type === "image" || msg.type === "button" || msg.type === "interactive") {
                     const messageId = msg.id;
 
                     if (processedMessages.has(messageId)) {
@@ -1637,7 +1637,7 @@ app.post('/api/admin/ai-profiles/generate', upload.array('photos', 5), async (re
 
 app.post('/api/admin/ai-profiles', (req, res) => {
   try {
-    const { id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, activate } = req.body;
+    const { id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, paymentQrImage, activate } = req.body;
     if (!name || !instructions) {
       return res.status(400).json({ error: 'Profile name and training instructions are required.' });
     }
@@ -1649,6 +1649,7 @@ app.post('/api/admin/ai-profiles', (req, res) => {
       instructions,
       sendSamplePhotos: Boolean(sendSamplePhotos),
       sampleImages: Array.isArray(sampleImages) ? sampleImages : undefined,
+      paymentQrImage: paymentQrImage !== undefined ? String(paymentQrImage || '').trim() : undefined,
       activate: Boolean(activate)
     });
     res.json({ success: true, profile: saved, ...aiProfilesService.listProfiles() });

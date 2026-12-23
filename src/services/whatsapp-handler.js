@@ -328,7 +328,7 @@ async function uploadLocalMediaToMeta(localFilePath, token, phoneId, graphBaseUr
  * Sends media back to the customer via WhatsApp Cloud API
  * type can be 'image', 'video', 'audio', 'document'
  */
-async function sendWhatsAppMedia(to, type, mediaUrl) {
+async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
   const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
   console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl}`);
@@ -359,7 +359,11 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
       }
     }
 
-    payload[type] = uploadedMediaId ? { id: uploadedMediaId } : { link: mediaUrl };
+    const mediaPayload = uploadedMediaId ? { id: uploadedMediaId } : { link: mediaUrl };
+    if (caption && ['image', 'video', 'document'].includes(type)) {
+      mediaPayload.caption = String(caption).slice(0, 1024);
+    }
+    payload[type] = mediaPayload;
 
     const response = await axios.post(
       `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
@@ -493,7 +497,18 @@ async function downloadWhatsAppMedia(mediaId) {
         publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(filename)}?alt=media`;
       }
     } catch (storageErr) {
-      console.warn("[WhatsApp] Firebase storage upload skipped or failed (audio buffer preserved for AI):", storageErr.message);
+      console.warn("[WhatsApp] Firebase storage upload skipped or failed (media buffer preserved for AI):", storageErr.message);
+    }
+
+    if (!publicUrl) {
+      try {
+        const ext = (cleanMimeType.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '');
+        const localDir = path.join(PUBLIC_DIR, 'uploads', 'whatsapp_media');
+        if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+        const localFilename = `${Date.now()}-${mediaId}.${ext}`;
+        fs.writeFileSync(path.join(localDir, localFilename), audioBuffer);
+        publicUrl = `/uploads/whatsapp_media/${localFilename}`;
+      } catch (diskErr) {}
     }
     
     return { 
@@ -513,6 +528,7 @@ async function downloadWhatsAppMedia(mediaId) {
 async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, messageId) {
   let incomingMessage = "";
   let audioData = null;
+  let imageData = null;
   
   if (msgObject.type === 'text') {
     incomingMessage = msgObject.text.body;
@@ -534,6 +550,16 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       audioData = media;
     } else {
       incomingMessage = "[Voice Message - Failed to download]";
+    }
+  } else if (msgObject.type === 'image') {
+    console.log(`[WhatsApp] Downloading incoming image/screenshot...`);
+    const media = await downloadWhatsAppMedia(msgObject.image.id);
+    const caption = (msgObject.image.caption || '').trim();
+    if (media) {
+      incomingMessage = caption ? `[Image] ${media.publicUrl} | Caption: ${caption}` : `[Image] ${media.publicUrl}`;
+      imageData = media;
+    } else {
+      incomingMessage = caption ? `[Image - Failed to download] ${caption}` : "[Image - Failed to download]";
     }
   }
 
@@ -651,7 +677,11 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       const baselineTier = getScoreTier(baselineScore);
       const leadUpdates = {
         unread_count: currentUnread + 1,
-        last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
+        last_message: incomingMessage.startsWith('[Voice Message]')
+          ? '🎤 Voice Note'
+          : (incomingMessage.startsWith('[Image]')
+            ? '📷 Photo / Screenshot'
+            : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage)),
         last_message_sender: 'customer',
         last_message_at: incomingTimestamp,
         updated_at: incomingTimestamp
@@ -914,7 +944,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
 
   if (isOrganicDiscoveryMode && !targetProfile) {
     console.log(`[WhatsApp Discovery] Evaluating organic message against ${allProfiles.length} saved AI profiles...`);
-    const discovery = await classifyAndCasualDiscoveryReply(incomingMessage, allProfiles, formattedHistory, audioData, lead);
+    const discovery = await classifyAndCasualDiscoveryReply(incomingMessage, allProfiles, formattedHistory, audioData, lead, imageData);
     if (discovery.selected_profile_id) {
       const resolvedDiscovered = getProfile(discovery.selected_profile_id);
       if (resolvedDiscovered) {
@@ -946,7 +976,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
 
     // 3. Gemini AI Response & Lead Qualification using campaign-matched or discovered profile
     console.log(`[WhatsApp] Generating AI response using profile "${targetProfile.name}" (${targetProfile.id})${matchedCampaign ? ` [Campaign: ${matchedCampaign.name || matchedCampaign.id}]` : ''}...`);
-    const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead, targetProfile);
+    const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead, targetProfile, imageData);
     responseText = aiResult.response_text;
     leadData = aiResult.lead_data || {};
   }
@@ -962,13 +992,53 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.log(`[WhatsApp] AI Response was empty. Skipping sending to WhatsApp.`);
   }
 
-  // 4b. Automatically send sample photos ONLY when selected profile enables sample photos & customer asks/shows 75+ intent
+  // 4b. Automatically send Payment QR Code ONLY when customer is ready to pay or asks for QR/UPI
+  const wantsQr = Boolean(targetProfile && targetProfile.paymentQrImage && leadData.send_payment_qr) && (
+    !(lead && lead.qr_sent) ||
+    /\b(qr|upi|scan|scanner|code|resend|send again|payment)\b/i.test(incomingMessage)
+  );
+
+  if (wantsQr) {
+    (async () => {
+      try {
+        const rawBase = envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || detectedBaseUrl || '';
+        const isLocalBase = !rawBase || /localhost|127\.0\.0\.1/i.test(rawBase);
+        const baseUrl = isLocalBase ? 'https://meta-automation-9mr8.onrender.com' : rawBase.replace(/\/+$/, '');
+        const qrImg = String(targetProfile.paymentQrImage).trim();
+        const qrSendUrl = qrImg.startsWith('http') ? qrImg : `${baseUrl}${qrImg}`;
+        const qrCaption = 'Scan & pay using any UPI app (GPay / PhonePe / Paytm) and share your payment screenshot here once completed.';
+        const qrWamid = await sendWhatsAppMedia(phoneNumber, 'image', qrSendUrl, qrCaption);
+        if (qrWamid && lead) {
+          const qrNow = new Date().toISOString();
+          await db.collection('conversations').add({
+            lead_id: lead.id,
+            sender: 'ai',
+            message: `[Image] ${qrImg}`,
+            wamid: qrWamid,
+            timestamp: qrNow
+          }).catch(() => {});
+          await db.collection('leads').doc(lead.id).update({
+            qr_sent: true,
+            last_message: '💳 Payment QR Code',
+            last_message_sender: 'ai',
+            last_message_at: qrNow,
+            updated_at: qrNow
+          }).catch(() => {});
+          lead.qr_sent = true;
+        }
+      } catch (qrErr) {
+        console.warn('[WhatsApp] Error auto-sending Payment QR:', qrErr.message);
+      }
+    })();
+  }
+
+  // 4c. Automatically send sample photos ONLY when selected profile enables sample photos & customer asks/shows 75+ intent (skip if just sending QR / verifying payment)
   const effectiveScore = leadData.lead_score !== undefined
     ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
     : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
-  const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|demo|display|lightboard|brochure|rate\s*card|models?|look\s*like|kanikk\w*)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ|കാണിക്ക|മോഡൽ)/.test(incomingMessage);
-  const wantsPhotos = Boolean(targetProfile && targetProfile.sendSamplePhotos) && (
+  const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|demo|display|lightboard|poster|brochure|rate\s*card|models?|look\s*like|kanikk\w*)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ|കാണിക്ക|മോഡൽ|പോസ്റ്റർ)/.test(incomingMessage);
+  const wantsPhotos = Boolean(targetProfile && targetProfile.sendSamplePhotos) && !leadData.send_payment_qr && !leadData.payment_verified && (
     explicitPhotoRequest ||
     leadData.send_sample_photos ||
     (effectiveScore >= 75 && !alreadySent)
@@ -1066,12 +1136,29 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       if (leadData.customer_name && !isGenericLeadName(leadData.customer_name) && isGenericLeadName(lead.customer_name)) {
         updates.customer_name = String(leadData.customer_name).trim();
       }
-      if (leadData.business_type) updates.business_type = leadData.business_type;
+      if (leadData.company_name || leadData.business_type) {
+        updates.business_type = leadData.company_name || leadData.business_type;
+      }
+      if (leadData.contact_phone) updates.contact_phone = String(leadData.contact_phone).trim();
+      if (leadData.email) updates.email = String(leadData.email).trim();
       if (leadData.service_required) updates.service_required = leadData.service_required;
       if (leadData.requirements) updates.requirements = leadData.requirements;
       if (leadData.budget) updates.budget = leadData.budget;
       if (leadData.timeline) updates.timeline = leadData.timeline;
       if (leadData.urgency) updates.urgency = leadData.urgency;
+      if (leadData.payment_verified === true) {
+        updates.payment_verified = true;
+        updates.payment_verified_at = new Date().toISOString();
+        if (leadData.payment_utr) updates.payment_utr = String(leadData.payment_utr).trim();
+        updates.crm_stage = 'CONVERTED';
+        updates.human_needed = true;
+        sendSystemAlert({
+          category: 'SALES',
+          title: '💰 UPI Payment Screenshot Verified!',
+          message: `${updates.customer_name || lead.customer_name || phoneNumber} completed payment (${leadData.payment_utr ? `UTR: ${leadData.payment_utr}` : 'Verified Screenshot'}).`,
+          details: `Phone: ${phoneNumber}\nCompany: ${updates.business_type || lead.business_type || 'Pending'}\nProfile: ${targetProfile?.name || 'N/A'}`
+        }).catch(() => {});
+      }
 
       const computedScore = leadData.lead_score !== undefined
         ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
