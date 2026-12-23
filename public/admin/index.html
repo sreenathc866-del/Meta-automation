@@ -516,9 +516,39 @@
                         <div id="ai-prof-sample-gallery" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;"></div>
                     </div>
 
-                    <div style="margin-bottom: 0.9rem;">
-                        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">💳 Payment QR Code Image Path / URL (Optional — sent ONLY when customer is ready to pay)</label>
-                        <input type="text" id="ai-prof-qr" placeholder="/images/upi_qr_sreenath.jpg or https://..." style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                    <div style="margin-bottom: 0.9rem; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary);">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
+                            <input type="checkbox" id="ai-prof-payment-enabled" onchange="toggleAiProfilePaymentFields()">
+                            <span>💳 Enable UPI Payment QR &amp; Screenshot Verification</span>
+                        </label>
+                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 3px;">When enabled, AI sends your QR code when customers are ready to pay and checks date, amount, UPI ID &amp; UTR on their payment screenshot.</div>
+                        <div id="ai-prof-payment-body" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-color);">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+                                <div>
+                                    <label style="display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 3px;">UPI ID</label>
+                                    <input type="text" id="ai-prof-upi-id" placeholder="e.g. sreenathc866-2@okicici" style="width: 100%; padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-size: 0.83rem;">
+                                </div>
+                                <div>
+                                    <label style="display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 3px;">Payee / Account Name</label>
+                                    <input type="text" id="ai-prof-payee-name" placeholder="e.g. Sreenath C" style="width: 100%; padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-size: 0.83rem;">
+                                </div>
+                            </div>
+                            <div style="margin-bottom: 8px;">
+                                <label style="display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 3px;">Exact Amount to Verify (₹)</label>
+                                <input type="text" id="ai-prof-payment-amount" placeholder="e.g. 5000" style="width: 100%; padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-size: 0.83rem;">
+                            </div>
+                            <div style="margin-bottom: 6px;">
+                                <label style="display: block; font-size: 0.75rem; font-weight: 600; margin-bottom: 4px;">QR Code Photo</label>
+                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                                    <input type="file" id="ai-prof-qr-file" accept="image/*" style="display: none;" onchange="uploadAiProfileQrPhoto(event)">
+                                    <button type="button" id="ai-prof-qr-upload-btn" onclick="document.getElementById('ai-prof-qr-file').click()" style="background: #0ea5e9; color: #ffffff; border: none; padding: 6px 12px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;">📷 Upload QR Photo</button>
+                                    <button type="button" onclick="clearAiProfileQrPhoto()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer;">Remove QR</button>
+                                    <span id="ai-prof-qr-status" style="font-size: 0.74rem; font-weight: 600; color: #00a884;"></span>
+                                </div>
+                                <input type="text" id="ai-prof-qr" placeholder="/images/upi_qr_sreenath.jpg or upload QR photo..." oninput="renderAiProfileQrPreview(this.value)" style="width: 100%; padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-size: 0.82rem;">
+                            </div>
+                            <div id="ai-prof-qr-preview" style="margin-top: 6px;"></div>
+                        </div>
                     </div>
 
                     <div style="margin-bottom: 0.9rem;">
@@ -2255,7 +2285,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=83"></script>
+    <script src="app.js?v=84"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

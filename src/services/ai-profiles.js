@@ -169,23 +169,57 @@ function getActiveProfile() {
   return getProfile(activeId);
 }
 
-function saveProfile({ id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, paymentQrImage, activate = false }) {
+function saveProfile({
+  id,
+  name,
+  businessName,
+  description,
+  instructions,
+  sendSamplePhotos,
+  sampleImages,
+  paymentEnabled,
+  paymentUpiId,
+  paymentPayeeName,
+  paymentAmount,
+  paymentQrImage,
+  activate = false
+}) {
   ensureProfilesDir();
   const safeId = sanitizeProfileId(id || name);
   const filePath = path.join(PROFILES_DIR, `${safeId}.json`);
 
-  // Preserve existing sampleImages & paymentQrImage if not explicitly passed
+  // Preserve existing sampleImages & payment config if not explicitly passed
   let existingSampleImages = [];
-  let existingPaymentQr = '';
+  let existingPayment = {
+    paymentEnabled: false,
+    paymentUpiId: '',
+    paymentPayeeName: '',
+    paymentAmount: '',
+    paymentQrImage: ''
+  };
   if (fs.existsSync(filePath)) {
     try {
       const prev = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       if (Array.isArray(prev.sampleImages)) existingSampleImages = prev.sampleImages;
-      if (prev.paymentQrImage) existingPaymentQr = String(prev.paymentQrImage);
+      existingPayment = {
+        paymentEnabled: Boolean(prev.paymentEnabled || prev.paymentQrImage),
+        paymentUpiId: String(prev.paymentUpiId || ''),
+        paymentPayeeName: String(prev.paymentPayeeName || ''),
+        paymentAmount: String(prev.paymentAmount || ''),
+        paymentQrImage: String(prev.paymentQrImage || '')
+      };
     } catch (e) {}
   }
 
   const defaultCompany = envManager.getEnv('COMPANY_NAME', '');
+  const resolvedQr = paymentQrImage !== undefined ? String(paymentQrImage || '').trim() : existingPayment.paymentQrImage;
+  const resolvedUpi = paymentUpiId !== undefined ? String(paymentUpiId || '').trim() : existingPayment.paymentUpiId;
+  const resolvedPayee = paymentPayeeName !== undefined ? String(paymentPayeeName || '').trim() : existingPayment.paymentPayeeName;
+  const resolvedAmt = paymentAmount !== undefined ? String(paymentAmount || '').trim() : existingPayment.paymentAmount;
+  const resolvedEnabled = paymentEnabled !== undefined
+    ? Boolean(paymentEnabled)
+    : (existingPayment.paymentEnabled || Boolean(resolvedQr || resolvedUpi));
+
   const profileData = {
     id: safeId,
     name: String(name || safeId).trim(),
@@ -194,7 +228,11 @@ function saveProfile({ id, name, businessName, description, instructions, sendSa
     instructions: String(instructions || '').trim(),
     sendSamplePhotos: Boolean(sendSamplePhotos),
     sampleImages: Array.isArray(sampleImages) ? sampleImages : existingSampleImages,
-    paymentQrImage: paymentQrImage !== undefined ? String(paymentQrImage || '').trim() : existingPaymentQr,
+    paymentEnabled: resolvedEnabled,
+    paymentUpiId: resolvedUpi,
+    paymentPayeeName: resolvedPayee,
+    paymentAmount: resolvedAmt,
+    paymentQrImage: resolvedQr,
     updatedAt: new Date().toISOString()
   };
 

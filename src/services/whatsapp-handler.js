@@ -984,6 +984,43 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   console.log(`[WhatsApp] AI Response: "${responseText}"`);
   console.log(`[WhatsApp] Extracted Lead Data:`, leadData);
 
+  // 3b. Duplicate UTR / Transaction Reuse Guard (prevents reusing the same GPay/UPI screenshot twice)
+  if (imageData && leadData.payment_verified === true && leadData.payment_utr) {
+    const cleanUtrKey = String(leadData.payment_utr).trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (cleanUtrKey.length >= 6) {
+      try {
+        const utrRef = db.collection('used_payment_utrs').doc(cleanUtrKey);
+        const existingUtrDoc = await utrRef.get();
+        if (existingUtrDoc.exists) {
+          console.warn(`[WhatsApp Payment] Duplicate UTR detected (${leadData.payment_utr}) from ${phoneNumber}! Rejecting reuse.`);
+          leadData.payment_verified = false;
+          leadData.human_needed = true;
+          const expectedAmtLabel = targetProfile?.paymentAmount ? `₹${String(targetProfile.paymentAmount).replace(/^₹\s*/, '')}` : 'the package amount';
+          const expectedUpiLabel = targetProfile?.paymentUpiId || 'our official UPI ID';
+          const expectedPayeeLabel = targetProfile?.paymentPayeeName ? ` (${targetProfile.paymentPayeeName})` : '';
+          responseText = `This transaction reference (${leadData.payment_utr}) has already been used earlier. Please make a fresh payment of ${expectedAmtLabel} to ${expectedUpiLabel}${expectedPayeeLabel} and share today's completed payment screenshot.`;
+          sendSystemAlert({
+            category: 'SALES',
+            title: '⚠️ Duplicate Payment UTR Blocked!',
+            message: `${lead?.customer_name || phoneNumber} sent an already-used UPI Reference (${leadData.payment_utr}).`,
+            details: `Phone: ${phoneNumber}\nDate shown: ${leadData.payment_date_text || 'Unknown'}\nAmount shown: ${leadData.payment_amount || 'Unknown'}`
+          }).catch(() => {});
+        } else {
+          await utrRef.set({
+            utr: String(leadData.payment_utr).trim(),
+            lead_id: lead?.id || null,
+            phone_number: phoneNumber,
+            amount: leadData.payment_amount || null,
+            date_text: leadData.payment_date_text || null,
+            verified_at: new Date().toISOString()
+          });
+        }
+      } catch (utrErr) {
+        console.warn('[WhatsApp Payment] UTR duplicate check skipped:', utrErr.message);
+      }
+    }
+  }
+
   // 4. Send response back to customer on WhatsApp
   let wamid = null;
   if (responseText && responseText.trim().length > 0) {
@@ -993,7 +1030,8 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   }
 
   // 4b. Automatically send Payment QR Code ONLY when customer is ready to pay or asks for QR/UPI
-  const wantsQr = Boolean(targetProfile && targetProfile.paymentQrImage && leadData.send_payment_qr) && (
+  const qrAllowed = Boolean(targetProfile && targetProfile.paymentQrImage && (targetProfile.paymentEnabled !== false));
+  const wantsQr = Boolean(qrAllowed && leadData.send_payment_qr) && (
     !(lead && lead.qr_sent) ||
     /\b(qr|upi|scan|scanner|code|resend|send again|payment)\b/i.test(incomingMessage)
   );
@@ -1019,12 +1057,14 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
           }).catch(() => {});
           await db.collection('leads').doc(lead.id).update({
             qr_sent: true,
+            qr_sent_at: qrNow,
             last_message: '💳 Payment QR Code',
             last_message_sender: 'ai',
             last_message_at: qrNow,
             updated_at: qrNow
           }).catch(() => {});
           lead.qr_sent = true;
+          lead.qr_sent_at = qrNow;
         }
       } catch (qrErr) {
         console.warn('[WhatsApp] Error auto-sending Payment QR:', qrErr.message);
@@ -1032,13 +1072,13 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     })();
   }
 
-  // 4c. Automatically send sample photos ONLY when selected profile enables sample photos & customer asks/shows 75+ intent (skip if just sending QR / verifying payment)
+  // 4c. Automatically send sample photos ONLY when selected profile enables sample photos & customer asks/shows 75+ intent (never right after customer sends a payment/image screenshot!)
   const effectiveScore = leadData.lead_score !== undefined
     ? normalizeLeadScore(leadData.lead_score, resolveLegacyScore(lead))
     : resolveLegacyScore(lead);
   const alreadySent = photosSentNumbers.has(phoneNumber) || (lead && lead.samples_sent);
   const explicitPhotoRequest = /\b(photo|photos|pic|pics|picture|pictures|image|images|sample|samples|demo|display|lightboard|poster|brochure|rate\s*card|models?|look\s*like|kanikk\w*)\b/i.test(incomingMessage) || /(ഫോട്ടോ|ചിത്രം|സാമ്പിൾ|കാണിക്ക|മോഡൽ|പോസ്റ്റർ)/.test(incomingMessage);
-  const wantsPhotos = Boolean(targetProfile && targetProfile.sendSamplePhotos) && !leadData.send_payment_qr && !leadData.payment_verified && (
+  const wantsPhotos = Boolean(targetProfile && targetProfile.sendSamplePhotos) && !imageData && !leadData.send_payment_qr && !leadData.payment_verified && (
     explicitPhotoRequest ||
     leadData.send_sample_photos ||
     (effectiveScore >= 75 && !alreadySent)
@@ -1152,11 +1192,12 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         if (leadData.payment_utr) updates.payment_utr = String(leadData.payment_utr).trim();
         updates.crm_stage = 'CONVERTED';
         updates.human_needed = true;
+        const expectedAmtLabel = targetProfile?.paymentAmount ? `₹${String(targetProfile.paymentAmount).replace(/^₹\s*/, '')}` : 'the required amount';
         sendSystemAlert({
           category: 'SALES',
-          title: '💰 UPI Payment Screenshot Verified!',
-          message: `${updates.customer_name || lead.customer_name || phoneNumber} completed payment (${leadData.payment_utr ? `UTR: ${leadData.payment_utr}` : 'Verified Screenshot'}).`,
-          details: `Phone: ${phoneNumber}\nCompany: ${updates.business_type || lead.business_type || 'Pending'}\nProfile: ${targetProfile?.name || 'N/A'}`
+          title: '💰 UPI Payment Screenshot Verified — Please Confirm Bank Credit!',
+          message: `${updates.customer_name || lead.customer_name || phoneNumber} sent a visually verified payment screenshot (${leadData.payment_amount || expectedAmtLabel}${leadData.payment_utr ? `, UTR: ${leadData.payment_utr}` : ''}). Confirm in your GPay/bank app before activating.`,
+          details: `Phone: ${phoneNumber}\nDate shown: ${leadData.payment_date_text || 'Today'}\nCompany: ${updates.business_type || lead.business_type || 'Pending'}\nProfile: ${targetProfile?.name || 'N/A'}`
         }).catch(() => {});
       }
 

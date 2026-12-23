@@ -1641,7 +1641,12 @@ app.post('/api/admin/ai-profiles/generate', upload.array('photos', 5), async (re
 
 app.post('/api/admin/ai-profiles', (req, res) => {
   try {
-    const { id, name, businessName, description, instructions, sendSamplePhotos, sampleImages, paymentQrImage, activate } = req.body;
+    const {
+      id, name, businessName, description, instructions,
+      sendSamplePhotos, sampleImages,
+      paymentEnabled, paymentUpiId, paymentPayeeName, paymentAmount, paymentQrImage,
+      activate
+    } = req.body;
     if (!name || !instructions) {
       return res.status(400).json({ error: 'Profile name and training instructions are required.' });
     }
@@ -1653,6 +1658,10 @@ app.post('/api/admin/ai-profiles', (req, res) => {
       instructions,
       sendSamplePhotos: Boolean(sendSamplePhotos),
       sampleImages: Array.isArray(sampleImages) ? sampleImages : undefined,
+      paymentEnabled: paymentEnabled !== undefined ? Boolean(paymentEnabled) : undefined,
+      paymentUpiId: paymentUpiId !== undefined ? String(paymentUpiId || '').trim() : undefined,
+      paymentPayeeName: paymentPayeeName !== undefined ? String(paymentPayeeName || '').trim() : undefined,
+      paymentAmount: paymentAmount !== undefined ? String(paymentAmount || '').trim() : undefined,
       paymentQrImage: paymentQrImage !== undefined ? String(paymentQrImage || '').trim() : undefined,
       activate: Boolean(activate)
     });

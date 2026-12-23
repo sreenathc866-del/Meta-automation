@@ -143,7 +143,7 @@ function buildCustomerMemoryBlock(lead) {
   if (lead.matched_welcome_message) lines.push(`- Ad Welcome Greeting Shown: ${lead.matched_welcome_message}`);
   if (lead.matched_prefilled_message) lines.push(`- Ad Pre-filled Message: ${lead.matched_prefilled_message}`);
   if (lead.payment_verified) lines.push(`- Payment Status: VERIFIED PAID (UTR: ${lead.payment_utr || 'confirmed'})`);
-  if (lead.qr_sent) lines.push(`- Payment QR Already Sent: YES`);
+  if (lead.qr_sent) lines.push(`- Payment QR Already Sent: YES${lead.qr_sent_at ? ` (Sent at IST: ${new Date(lead.qr_sent_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })})` : ''}`);
   if (lines.length === 0) return '';
   return `\nKNOWN CUSTOMER MEMORY (DO NOT RE-ASK THESE):\n${lines.join('\n')}\n`;
 }
@@ -166,6 +166,37 @@ async function generateWhatsAppResponse(incomingMessage, context, conversationHi
     const trainingInstructions = activeProfile?.instructions || `Represent ${businessTitle} professionally on WhatsApp.`;
     const memoryBlock = buildCustomerMemoryBlock(lead);
     const isOngoingChat = Array.isArray(conversationHistory) && conversationHistory.length > 0;
+    const nowIst = new Date().toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+    const qrSentIst = lead?.qr_sent_at
+      ? new Date(lead.qr_sent_at).toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true
+        })
+      : null;
+
+    const paymentConfigBlock = (activeProfile && (activeProfile.paymentEnabled || activeProfile.paymentQrImage || activeProfile.paymentUpiId))
+      ? `\nCONFIGURED UPI PAYMENT & SCREENSHOT VERIFICATION SETTINGS (AUTO-APPLIED FROM AI PROFILE):
+- UPI ID: ${activeProfile.paymentUpiId || 'See training instructions'}
+- Account / Payee Name: ${activeProfile.paymentPayeeName || businessTitle}
+- Exact Package Amount: ${activeProfile.paymentAmount ? `₹${String(activeProfile.paymentAmount).replace(/^₹\s*/, '')}` : 'See training instructions'}
+- Payment QR Photo Attached: ${activeProfile.paymentQrImage ? 'YES (automatically sent when you set send_payment_qr = true)' : 'NO'}
+- RULES FOR PAYMENT:
+  1. Set \`send_payment_qr = true\` ONLY when the customer clearly confirms they want to pay right now or asks for QR code / UPI details.
+  2. When verifying a payment screenshot image, require ALL of: Date/Time = TODAY (${nowIst}) and after QR sent, Exact Amount matching above, Receiver matching Payee/UPI ID above, Status = Completed/Paid, genuine UPI Ref/UTR, and no edited/cropped text. Always extract \`payment_utr\`, \`payment_date_text\`, and \`payment_amount\`.\n`
+      : '';
 
     const systemInstruction = `${SENIOR_SALES_EXECUTIVE_CORE_PROMPT}
 
@@ -174,8 +205,9 @@ ACTIVE BUSINESS & PRODUCT KNOWLEDGE (PRIMARY SOURCE OF TRUTH)
 Company / Brand: ${businessTitle}
 ==================================================
 ${trainingInstructions}
-${context ? `\nADDITIONAL VERIFIED COMPANY KNOWLEDGE BASE:\n${context}\n` : ''}${memoryBlock}
+${context ? `\nADDITIONAL VERIFIED COMPANY KNOWLEDGE BASE:\n${context}\n` : ''}${paymentConfigBlock}${memoryBlock}
 CONVERSATION STATE:
+- Current Date & Time (IST): ${nowIst}${qrSentIst ? `\n- Payment QR Code Sent At (IST): ${qrSentIst}` : ''}
 - Ongoing conversation: ${isOngoingChat ? 'YES — Do NOT repeat greetings or re-introduce yourself; continue naturally.' : 'NO — First message from this customer; greet warmly in their language and ask 1 simple understanding question.'}
 
 CRITICAL LANGUAGE ENFORCEMENT (HIGHEST PRIORITY):
@@ -218,7 +250,14 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
       });
     } else if (imageData && imageData.base64 && imageData.mimeType) {
       finalParts.push({
-        text: `The customer sent this image on WhatsApp (${incomingMessage || 'no caption'}). Inspect EVERY visible detail closely (especially if it is a UPI / GPay / PhonePe / Paytm / bank payment screenshot): read exact Amount paid, Receiver / UPI ID, Payment Status (Completed / Success vs Failed / Pending / Cancelled), Transaction / UTR ID, Date/Time, and Sender Name. Verify strictly against the payment & verification rules in ACTIVE BUSINESS & PRODUCT KNOWLEDGE above. Set payment_verified=true ONLY if it clearly shows a COMPLETED successful payment matching the required amount and receiver/UPI ID; otherwise set payment_verified=false if it is invalid/pending/failed/wrong details, or null if unrelated to payment.`
+        text: `The customer sent this image on WhatsApp (${incomingMessage || 'no caption'}). TODAY'S CURRENT DATE & TIME (IST) IS: ${nowIst}.${qrSentIst ? ` Our Payment QR Code was sent at: ${qrSentIst}.` : ''}
+
+Inspect EVERY detail if this is a UPI / GPay / PhonePe / Paytm / bank payment screenshot:
+1. DATE & TIME CHECK (CRITICAL): Read the exact transaction date & time shown on the screenshot (extract into \`payment_date_text\`). Compare it against TODAY (${nowIst})${qrSentIst ? ` and when QR was sent (${qrSentIst})` : ''}. If the transaction is from an earlier date (e.g. yesterday, days ago, or before the QR code was sent) -> IT IS EXPIRED / OLD: set \`payment_verified=false\`, do NOT count it as a partial payment or tell them to pay only a balance! Reject clearly citing the old date on the screenshot.
+2. RECEIVER & UPI ID CHECK: Must match payee name and UPI ID configured in ACTIVE BUSINESS & PRODUCT KNOWLEDGE (e.g. Sreenath C / ....66-2@okicici).
+3. AMOUNT CHECK: Must match the exact required package price (extract amount into \`payment_amount\`).
+4. STATUS & AUTHENTICITY CHECK: Must show Completed / Paid / Successful (NOT Failed/Pending), MUST show a real UPI Reference Number & Transaction ID (extract into \`payment_utr\`), and must show no signs of cropped/edited/tampered text or missing fields.
+5. Note: Screenshot inspection checks visual details only (final bank settlement is confirmed by the owner's bank/GPay notification). Set \`payment_verified=true\` ONLY if ALL 4 checks above pass cleanly; otherwise \`payment_verified=false\` (or \`null\` if unrelated to payment).`
       });
       finalParts.push({
         inlineData: {
@@ -260,8 +299,10 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
             human_needed: { type: "BOOLEAN", description: "True if customer asks for a human/call, has a HIGH score (75+) ready-to-buy signal, just sent a verified payment, shared onboarding details, needs management approval, or asks for details missing from the knowledge base." },
             send_sample_photos: { type: "BOOLEAN", description: "True ONLY if the customer explicitly asks for photos/poster/brochure/samples OR shows buying interest (lead_score >= 75). Do NOT set true for casual greetings." },
             send_payment_qr: { type: "BOOLEAN", description: "True ONLY when the customer explicitly says they are ready to pay/buy right now OR asks for the QR code / UPI / payment details. NEVER set true during early questions or casual browsing." },
-            payment_verified: { type: "BOOLEAN", nullable: true, description: "True ONLY if customer sent a genuine completed UPI/bank payment screenshot matching the required amount and receiver/UPI ID; false if payment failed/pending/wrong details; null if no payment screenshot was sent." },
-            payment_utr: { type: "STRING", nullable: true, description: "Transaction ID or UTR reference extracted from a verified payment screenshot." }
+            payment_verified: { type: "BOOLEAN", nullable: true, description: "True ONLY if customer sent a genuine completed UPI/bank payment screenshot dated TODAY matching exact required amount, receiver/UPI ID, and valid UTR; false if old date, wrong amount, wrong UPI, pending/failed, or tampered; null if not a payment image." },
+            payment_utr: { type: "STRING", nullable: true, description: "Always extract the UPI Reference Number or Transaction ID if visible on ANY payment screenshot (valid or invalid)." },
+            payment_date_text: { type: "STRING", nullable: true, description: "Exact transaction date and time text visible on the payment screenshot, if any." },
+            payment_amount: { type: "STRING", nullable: true, description: "Exact payment amount text visible on the payment screenshot, if any." }
           },
           required: ["urgency", "lead_score", "score_tier", "human_needed"]
         }

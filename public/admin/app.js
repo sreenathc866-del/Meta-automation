@@ -5581,6 +5581,86 @@ function removeAiProfileSamplePhoto(index) {
     }
 }
 
+function toggleAiProfilePaymentFields() {
+    const chk = document.getElementById('ai-prof-payment-enabled');
+    const body = document.getElementById('ai-prof-payment-body');
+    if (body && chk) {
+        body.style.display = chk.checked ? 'block' : 'none';
+    }
+}
+
+function renderAiProfileQrPreview(url) {
+    const box = document.getElementById('ai-prof-qr-preview');
+    if (!box) return;
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl) {
+        box.innerHTML = '';
+        return;
+    }
+    box.innerHTML = `<div style="display: inline-flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px;">
+        <img src="${escapeHtmlSafe(cleanUrl)}" alt="UPI QR" style="width: 68px; height: 68px; object-fit: contain; border-radius: 6px; background: #fff; border: 1px solid #e5e7eb;" onerror="this.style.display='none'">
+        <div style="font-size: 0.72rem; color: var(--text-secondary);">QR Code ready — sends ONLY when customer agrees to pay.</div>
+    </div>`;
+}
+
+function clearAiProfileQrPhoto() {
+    const qrInput = document.getElementById('ai-prof-qr');
+    const statusEl = document.getElementById('ai-prof-qr-status');
+    if (qrInput) qrInput.value = '';
+    renderAiProfileQrPreview('');
+    if (statusEl) {
+        statusEl.style.color = 'var(--text-secondary)';
+        statusEl.innerText = 'QR removed (click Save File to apply)';
+    }
+}
+
+async function uploadAiProfileQrPhoto(event) {
+    const input = event.target;
+    const file = input?.files?.[0];
+    if (!file) return;
+    const btn = document.getElementById('ai-prof-qr-upload-btn');
+    const statusEl = document.getElementById('ai-prof-qr-status');
+    if (btn) { btn.disabled = true; btn.innerText = 'Uploading...'; }
+    if (statusEl) { statusEl.style.color = '#2563eb'; statusEl.innerText = 'Uploading QR code photo...'; }
+
+    try {
+        const formData = new FormData();
+        formData.append('photos', file);
+        const res = await fetch('/api/admin/ai-profiles/upload-photos', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.urls?.length) {
+            throw new Error(data.error || 'QR upload failed');
+        }
+        const qrUrl = data.urls[0];
+        const qrInput = document.getElementById('ai-prof-qr');
+        if (qrInput) qrInput.value = qrUrl;
+        const payChk = document.getElementById('ai-prof-payment-enabled');
+        if (payChk) payChk.checked = true;
+        toggleAiProfilePaymentFields();
+        renderAiProfileQrPreview(qrUrl);
+        if (statusEl) {
+            statusEl.style.color = '#00a884';
+            statusEl.innerText = '✓ QR uploaded (click Save File to apply)';
+        }
+    } catch (err) {
+        if (statusEl) {
+            statusEl.style.color = '#ef4444';
+            statusEl.innerText = 'Upload failed: ' + err.message;
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '📷 Upload QR Photo'; }
+        if (input) input.value = '';
+    }
+}
+
+window.toggleAiProfilePaymentFields = toggleAiProfilePaymentFields;
+window.renderAiProfileQrPreview = renderAiProfileQrPreview;
+window.clearAiProfileQrPhoto = clearAiProfileQrPhoto;
+window.uploadAiProfileQrPhoto = uploadAiProfileQrPhoto;
+
 function editAiProfile(profileId) {
     const p = aiProfilesCache.find(item => item.id === profileId);
     if (!p) return;
@@ -5591,8 +5671,23 @@ function editAiProfile(profileId) {
     document.getElementById('ai-prof-desc').value = p.description || '';
     document.getElementById('ai-prof-photos').checked = Boolean(p.sendSamplePhotos);
     setEditorSampleImages(p.sampleImages || []);
+
+    const hasPay = Boolean(p.paymentEnabled || p.paymentQrImage || p.paymentUpiId);
+    const payChk = document.getElementById('ai-prof-payment-enabled');
+    if (payChk) payChk.checked = hasPay;
+    const upiEl = document.getElementById('ai-prof-upi-id');
+    if (upiEl) upiEl.value = p.paymentUpiId || '';
+    const payeeEl = document.getElementById('ai-prof-payee-name');
+    if (payeeEl) payeeEl.value = p.paymentPayeeName || '';
+    const amtEl = document.getElementById('ai-prof-payment-amount');
+    if (amtEl) amtEl.value = p.paymentAmount || '';
     const qrInput = document.getElementById('ai-prof-qr');
     if (qrInput) qrInput.value = p.paymentQrImage || '';
+    const qrStatusEl = document.getElementById('ai-prof-qr-status');
+    if (qrStatusEl) qrStatusEl.innerText = '';
+    toggleAiProfilePaymentFields();
+    renderAiProfileQrPreview(p.paymentQrImage || '');
+
     const statusEl = document.getElementById('ai-prof-photos-status');
     if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = p.instructions || '';
@@ -5606,8 +5701,22 @@ function startNewAiProfile() {
     document.getElementById('ai-prof-desc').value = '';
     document.getElementById('ai-prof-photos').checked = false;
     setEditorSampleImages([]);
+
+    const payChk = document.getElementById('ai-prof-payment-enabled');
+    if (payChk) payChk.checked = false;
+    const upiEl = document.getElementById('ai-prof-upi-id');
+    if (upiEl) upiEl.value = '';
+    const payeeEl = document.getElementById('ai-prof-payee-name');
+    if (payeeEl) payeeEl.value = '';
+    const amtEl = document.getElementById('ai-prof-payment-amount');
+    if (amtEl) amtEl.value = '';
     const qrInput = document.getElementById('ai-prof-qr');
     if (qrInput) qrInput.value = '';
+    const qrStatusEl = document.getElementById('ai-prof-qr-status');
+    if (qrStatusEl) qrStatusEl.innerText = '';
+    toggleAiProfilePaymentFields();
+    renderAiProfileQrPreview('');
+
     const statusEl = document.getElementById('ai-prof-photos-status');
     if (statusEl) statusEl.innerText = '';
     document.getElementById('ai-prof-instructions').value = `You are a real, skilled human sales consultant chatting on WhatsApp.
@@ -5687,6 +5796,10 @@ async function saveAiProfile(activate) {
     const businessName = document.getElementById('ai-prof-business').value.trim();
     const description = document.getElementById('ai-prof-desc').value.trim();
     const sendSamplePhotos = document.getElementById('ai-prof-photos').checked;
+    const paymentEnabled = Boolean(document.getElementById('ai-prof-payment-enabled')?.checked);
+    const paymentUpiId = (document.getElementById('ai-prof-upi-id')?.value || '').trim();
+    const paymentPayeeName = (document.getElementById('ai-prof-payee-name')?.value || '').trim();
+    const paymentAmount = (document.getElementById('ai-prof-payment-amount')?.value || '').trim();
     const paymentQrImage = (document.getElementById('ai-prof-qr')?.value || '').trim();
     const instructions = document.getElementById('ai-prof-instructions').value.trim();
     let sampleImages = undefined;
@@ -5704,7 +5817,12 @@ async function saveAiProfile(activate) {
         const res = await fetch('/api/admin/ai-profiles', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id, name, businessName, description, sendSamplePhotos, sampleImages, paymentQrImage, instructions, activate })
+            body: JSON.stringify({
+                id, name, businessName, description,
+                sendSamplePhotos, sampleImages,
+                paymentEnabled, paymentUpiId, paymentPayeeName, paymentAmount, paymentQrImage,
+                instructions, activate
+            })
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Failed to save profile');
