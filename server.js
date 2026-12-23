@@ -1,3 +1,7 @@
+const dns = require('dns');
+const net = require('net');
+try { if (typeof dns.setDefaultResultOrder === 'function') dns.setDefaultResultOrder('ipv4first'); } catch (e) {}
+try { if (typeof net.setDefaultAutoSelectFamily === 'function') net.setDefaultAutoSelectFamily(false); } catch (e) {}
 const envManager = require('./src/config/env-manager');
 envManager.startEnvWatcher();
 const express = require('express');

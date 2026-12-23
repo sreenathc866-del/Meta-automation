@@ -4,9 +4,29 @@
  * insights reporting, Click-to-WhatsApp ads, and Lead Gen forms.
  * Dynamically reads credentials & API version from .env on every call.
  */
-const axios = require('axios');
+const baseAxios = require('axios');
+const https = require('https');
 const FormData = require('form-data');
 const envManager = require('../config/env-manager');
+
+// Force IPv4-only HTTPS agent (avoids Render Node 20+ Happy Eyeballs ENETUNREACH on unreachable IPv6)
+const metaIpv4Agent = new https.Agent({ family: 4, keepAlive: false });
+const axios = baseAxios.create({
+  timeout: 30000,
+  httpsAgent: metaIpv4Agent
+});
+
+axios.interceptors.response.use(null, async (err) => {
+  const cfg = err && err.config;
+  if (!cfg || cfg.__metaRetryCount >= 2 || cfg.data instanceof FormData) return Promise.reject(err);
+  const subErrors = Array.isArray(err.errors) ? err.errors.map(e => `${e.code || ''} ${e.message || ''}`).join(' ') : '';
+  const errText = `${err.code || ''} ${err.message || ''} ${subErrors}`;
+  const isConnectFailure = /ETIMEDOUT|ENETUNREACH|ECONNREFUSED|EAI_AGAIN/i.test(errText) && !err.response;
+  if (!isConnectFailure) return Promise.reject(err);
+  cfg.__metaRetryCount = (cfg.__metaRetryCount || 0) + 1;
+  await new Promise((r) => setTimeout(r, cfg.__metaRetryCount * 1000));
+  return axios(cfg);
+});
 
 const META_ADS_ENV_KEYS = [
   'META_ADS_ACCESS_TOKEN',
