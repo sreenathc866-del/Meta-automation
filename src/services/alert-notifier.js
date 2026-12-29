@@ -1,9 +1,19 @@
+const os = require('os');
+const path = require('path');
 const axios = require('axios');
 const nodemailer = require('nodemailer');
 const envManager = require('../config/env-manager');
-const { db, onFirebaseReinit } = require('./firebase');
+const { db, getFirebaseStatus, onFirebaseReinit } = require('./firebase');
 
 const ALERT_ENV_KEYS = [
+  'ALERT_SYSTEM_NAME',
+  'COMPANY_NAME',
+  'APP_BRAND_NAME',
+  'BUSINESS_NAME',
+  'RENDER_EXTERNAL_URL',
+  'APP_URL',
+  'BASE_URL',
+  'PUBLIC_BASE_URL',
   'ALERT_EMAIL',
   'ALERT_WHATSAPP_NUMBER',
   'ALERT_SMTP_USER',
@@ -309,15 +319,74 @@ async function deliverWhatsAppText(targetPhone, bodyText) {
   }
 }
 
-function buildAlertEmailHtml({ category, title, message, details, timestampStr }) {
+function getSystemIdentity() {
+  let profileBrand = '';
+  try {
+    const aiProfiles = require('./ai-profiles');
+    const active = aiProfiles.getActiveProfile && aiProfiles.getActiveProfile();
+    profileBrand = active?.businessName || active?.name || '';
+  } catch (e) {}
+
+  const systemName = (
+    envManager.getEnv('ALERT_SYSTEM_NAME') ||
+    envManager.getEnv('COMPANY_NAME') ||
+    envManager.getEnv('APP_BRAND_NAME') ||
+    envManager.getEnv('BUSINESS_NAME') ||
+    profileBrand ||
+    path.basename(process.cwd()) ||
+    'CRM System'
+  ).trim();
+
+  const systemUrl = (
+    envManager.getEnv('RENDER_EXTERNAL_URL') ||
+    envManager.getEnv('APP_URL') ||
+    envManager.getEnv('BASE_URL') ||
+    envManager.getEnv('PUBLIC_BASE_URL') ||
+    ''
+  ).trim();
+
+  let firebaseProject = '';
+  try {
+    firebaseProject = getFirebaseStatus()?.projectId || envManager.getEnv('FIREBASE_PROJECT_ID') || '';
+  } catch (e) {
+    firebaseProject = envManager.getEnv('FIREBASE_PROJECT_ID') || '';
+  }
+
+  const rawPhoneId = String(
+    envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID') ||
+    envManager.getEnv('WHATSAPP_PHONE_ID') ||
+    ''
+  ).trim();
+  const waPhoneSuffix = rawPhoneId ? `...${rawPhoneId.slice(-6)}` : '';
+  const host = systemUrl ? '' : os.hostname();
+
+  const lines = [`System: ${systemName}`];
+  if (systemUrl) lines.push(`URL: ${systemUrl}`);
+  else if (host) lines.push(`Host: ${host}`);
+  if (firebaseProject) lines.push(`Project: ${firebaseProject}`);
+  if (waPhoneSuffix) lines.push(`WA Phone ID: ${waPhoneSuffix}`);
+
+  return {
+    systemName,
+    systemUrl,
+    firebaseProject,
+    waPhoneSuffix,
+    host,
+    textBlock: lines.join('\n')
+  };
+}
+
+function buildAlertEmailHtml({ identity, category, title, message, details, timestampStr }) {
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sys = identity || getSystemIdentity();
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #fecaca; border-radius: 10px; overflow: hidden;">
       <div style="background: #dc2626; color: #ffffff; padding: 16px 20px;">
         <h2 style="margin: 0; font-size: 18px;">🚨 VERY IMPORTANT SYSTEM ALERT</h2>
-        <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">WhatsApp Automation &amp; CRM Monitor</div>
+        <div style="font-size: 13px; opacity: 0.95; margin-top: 4px;"><strong>${esc(sys.systemName)}</strong>${sys.systemUrl ? ` &bull; ${esc(sys.systemUrl)}` : ''}</div>
       </div>
       <div style="padding: 20px; background: #ffffff; color: #111827;">
+        <div style="margin: 0 0 14px 0; padding: 10px 12px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; color: #0f172a; white-space: pre-wrap;"><strong>Which System:</strong>\n${esc(sys.textBlock)}</div>
         <p style="margin: 0 0 12px 0; font-size: 14px;"><strong>Category:</strong> <span style="background: #fee2e2; color: #b91c1c; padding: 2px 8px; border-radius: 999px; font-weight: 700;">${esc(category)}</span></p>
         <p style="margin: 0 0 12px 0; font-size: 15px;"><strong>Issue:</strong> ${esc(title)}</p>
         <p style="margin: 0 0 12px 0; font-size: 13px; color: #6b7280;"><strong>Time (IST):</strong> ${esc(timestampStr)}</p>
@@ -325,7 +394,7 @@ function buildAlertEmailHtml({ category, title, message, details, timestampStr }
         ${details ? `<div style="margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #334155; white-space: pre-wrap;">${esc(details)}</div>` : ''}
       </div>
       <div style="background: #f9fafb; padding: 12px 20px; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb;">
-        Sent automatically by your WhatsApp CRM Health &amp; Error Monitor.
+        Sent automatically by <strong>${esc(sys.systemName)}</strong> Health &amp; Error Monitor.
       </div>
     </div>
   `;
@@ -344,7 +413,8 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
     return { skipped: true, reason: 'Alert already in progress' };
   }
 
-  const dedupeKey = `${category}:${title}`;
+  const identity = getSystemIdentity();
+  const dedupeKey = `${identity.systemName}:${category}:${title}`;
   const lastSent = recentAlertTimestamps.get(dedupeKey) || 0;
   if (!force && Date.now() - lastSent < COOLDOWN_MS) {
     return { skipped: true, reason: 'Cooldown active (already alerted within 5 mins)' };
@@ -362,24 +432,29 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
 
   const urgentBody =
     `🚨 VERY IMPORTANT SYSTEM ALERT 🚨\n\n` +
+    `${identity.textBlock}\n` +
     `Type: ${category}\n` +
     `Issue: ${title}\n` +
     `Error: ${String(message || '').slice(0, 400)}\n` +
     `Time: ${timestampStr}\n\n` +
-    `Please check your Server / Meta / AI dashboard immediately.`;
+    `Please check this system's dashboard immediately.`;
 
   try {
     const [emailResult, whatsappResult] = await Promise.all([
       deliverEmail({
         to: cachedConfig.email,
-        subject: `🚨 [URGENT ALERT] ${category}: ${title}`,
-        text: `VERY IMPORTANT SYSTEM ALERT\n\nCategory: ${category}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
-        html: buildAlertEmailHtml({ category, title, message, details, timestampStr })
+        subject: `🚨 [${identity.systemName}] ${category}: ${title}`,
+        text: `VERY IMPORTANT SYSTEM ALERT\n\n${identity.textBlock}\n\nCategory: ${category}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
+        html: buildAlertEmailHtml({ identity, category, title, message, details, timestampStr })
       }),
       deliverWhatsAppText(cachedConfig.whatsappNumber, urgentBody)
     ]);
 
     db.collection('system_alerts').add({
+      systemName: identity.systemName,
+      systemUrl: identity.systemUrl,
+      firebaseProject: identity.firebaseProject,
+      waPhoneSuffix: identity.waPhoneSuffix,
       category,
       title,
       message: String(message || '').slice(0, 1000),
@@ -406,6 +481,7 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
  */
 async function sendPinResetOtp(otpCode) {
   await ensureConfigLoaded();
+  const identity = getSystemIdentity();
 
   const timestampStr = new Date().toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -417,7 +493,7 @@ async function sendPinResetOtp(otpCode) {
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #d1fae5; border-radius: 12px; overflow: hidden;">
       <div style="background: #00a884; color: #ffffff; padding: 18px 20px;">
         <h2 style="margin: 0; font-size: 18px;">🔐 Admin PIN Reset OTP</h2>
-        <div style="font-size: 13px; opacity: 0.92; margin-top: 4px;">WhatsApp CRM Security Verification</div>
+        <div style="font-size: 13px; opacity: 0.92; margin-top: 4px;">${String(identity.systemName).replace(/</g, '&lt;')}</div>
       </div>
       <div style="padding: 24px 20px; background: #ffffff; color: #111827; text-align: center;">
         <p style="margin: 0 0 14px 0; font-size: 14px; color: #374151;">Use this one-time verification code to reset your 6-digit dashboard passcode:</p>
@@ -429,14 +505,16 @@ async function sendPinResetOtp(otpCode) {
 
   const waBody =
     `🔐 *Admin PIN Reset OTP*\n\n` +
-    `Your 6-digit verification code is: *${otpCode}*\n\n` +
+    `System: ${identity.systemName}\n` +
+    (identity.systemUrl ? `URL: ${identity.systemUrl}\n` : '') +
+    `\nYour 6-digit verification code is: *${otpCode}*\n\n` +
     `Valid for 10 minutes. Do not share this code with anyone.`;
 
   const [emailResult, whatsappResult] = await Promise.all([
     deliverEmail({
       to: cachedConfig.email,
-      subject: `🔐 Your Admin PIN Reset OTP: ${otpCode}`,
-      text: `Your 6-digit Admin PIN Reset OTP is: ${otpCode}\nValid for 10 minutes.`,
+      subject: `🔐 [${identity.systemName}] Admin PIN Reset OTP: ${otpCode}`,
+      text: `System: ${identity.systemName}\nYour 6-digit Admin PIN Reset OTP is: ${otpCode}\nValid for 10 minutes.`,
       html: emailHtml
     }),
     deliverWhatsAppText(cachedConfig.whatsappNumber, waBody)
@@ -458,6 +536,7 @@ module.exports = {
   getAlertConfigSafeAsync,
   saveAlertConfig,
   getRecentAlerts,
+  getSystemIdentity,
   normalizePhone,
   maskEmail,
   maskPhone

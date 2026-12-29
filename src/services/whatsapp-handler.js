@@ -1056,11 +1056,21 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     console.log(`[WhatsApp] AI Response was empty. Skipping sending to WhatsApp.`);
   }
 
-  // 4b. Automatically send Payment QR Code ONLY when customer is ready to pay or asks for QR/UPI
+  // 4b. Automatically send Payment QR Code when customer is ready to pay, asks for QR/UPI, or AI promises to share QR
   const qrAllowed = Boolean(targetProfile && targetProfile.paymentQrImage && (targetProfile.paymentEnabled !== false));
-  const wantsQr = Boolean(qrAllowed && leadData.send_payment_qr) && (
-    !(lead && lead.qr_sent) ||
-    /\b(qr|upi|scan|scanner|code|resend|send again|payment)\b/i.test(incomingMessage)
+  const aiPromisedQr = (
+    /\b(qr\s*code|payment\s*qr|upi\s*qr)\b/i.test(responseText || '') &&
+    /\b(share|send|sending|sharing|ayakk\w*|tharam|here\s+is|below)\b/i.test(responseText || '') &&
+    !/\b(already|earlier|invalid|expired|old\s+date|remaining|balance|rejected|not\s+verified)\b/i.test(responseText || '')
+  ) || /(qr|ക്യുആർ)\s*(കോഡ്)?\s*(അയ|ഷെയർ)/i.test(responseText || '');
+  const customerAgreedOrAskedQr = /\b(qr|upi|scan|scanner|code|resend|send\s*again|payment|pay|ok\w*|yes|yep|yeah|sure|sheri|ready|start|cheyy\w*)\b/i.test(incomingMessage || '')
+    || /(ക്യുആർ|പേയ്‌മെന്റ്|പേയ്മെന്റ്|ഓക്കേ|ശരി|അയക്ക)/.test(incomingMessage || '');
+  const qrSentRecently = Boolean(
+    lead && lead.qr_sent_at && (Date.now() - new Date(lead.qr_sent_at).getTime()) < 2 * 60 * 1000
+  );
+  const wantsQr = Boolean(qrAllowed) && !imageData && !qrSentRecently && (
+    Boolean(leadData.send_payment_qr) ||
+    (aiPromisedQr && customerAgreedOrAskedQr)
   );
 
   if (wantsQr) {

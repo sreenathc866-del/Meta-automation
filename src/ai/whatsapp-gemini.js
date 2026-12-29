@@ -238,7 +238,11 @@ OUTPUT & LEAD SCORING CRITERIA (STRICT JSON):
     }
 
     for (const msg of historyToUse) {
-      contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] });
+      const cleanHistText = String(msg.text || '')
+        .replace(/^\[Voice Message\]\s+https?:\/\/\S+/i, '[Voice Message]')
+        .replace(/^\[Audio\]\s+\S+/i, '[Audio Message]')
+        .replace(/^\[Image\]\s+\S+/i, '[Image sent]');
+      contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: cleanHistText }] });
     }
 
     const finalParts = [];
@@ -320,35 +324,87 @@ Inspect EVERY detail if this is a UPI / GPay / PhonePe / Paytm / bank payment sc
     }
 
     let retries = 4;
-    const retryDelays = [1500, 3000, 6000];
+    const retryDelays = [1200, 2500, 4500];
     let attempt = 0;
+    let lastErrStr = '';
     while (retries > 0) {
       const modelName = getGeminiModel();
+      const useRelaxedJson = attempt === 2; // Drop strict responseSchema if earlier structured calls came back empty/invalid
+      const usePlainTextFallback = attempt >= 3; // Final self-healing recovery: plain-text answer so customer is never ignored
       try {
         const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: contents,
-          config: {
-            systemInstruction: systemInstruction,
-            temperature: 0.35, // Natural human-like sales phrasing while keeping strict JSON extraction
-            maxOutputTokens: 450,
-            responseMimeType: "application/json",
-            responseSchema: responseSchema,
-          }
-        });
 
-        const jsonOutput = JSON.parse(response.text);
-        if (jsonOutput && jsonOutput.response_text) {
-          jsonOutput.response_text = await enforceCleanScriptReply({
+        if (usePlainTextFallback) {
+          console.warn(`[WhatsApp] Attempting plain-text AI recovery reply (attempt ${attempt + 1})...`);
+          const fallbackRes = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              ...contents,
+              {
+                role: 'user',
+                parts: [{
+                  text: 'Reply directly to the customer\'s last message above as a natural human sales executive on WhatsApp (1 to 3 short sentences, match the customer\'s language/script, no JSON, no emojis, no markdown).'
+                }]
+              }
+            ],
+            config: {
+              systemInstruction: systemInstruction,
+              temperature: 0.4,
+              maxOutputTokens: 600
+            }
+          });
+          const plainText = extractGeminiText(fallbackRes);
+          if (!plainText) {
+            throw new Error(`Plain-text recovery returned empty response (${describeGeminiEmptyResponse(fallbackRes)})`);
+          }
+          const cleanedPlain = await enforceCleanScriptReply({
             ai,
             modelName,
-            text: jsonOutput.response_text,
-            detectedLanguage: jsonOutput.detected_language,
+            text: plainText,
+            detectedLanguage: detectSimpleScriptHint(incomingMessage),
             incomingMessage,
             hasAudio: Boolean(audioData)
           });
+          console.log('[WhatsApp] Plain-text AI recovery succeeded!');
+          return {
+            detected_language: detectSimpleScriptHint(incomingMessage),
+            response_text: cleanedPlain,
+            lead_data: {
+              urgency: 'MEDIUM',
+              lead_score: 55,
+              score_tier: 'MEDIUM',
+              human_needed: false
+            }
+          };
         }
+
+        const genConfig = {
+          systemInstruction: systemInstruction,
+          temperature: useRelaxedJson ? 0.4 : 0.35,
+          maxOutputTokens: useRelaxedJson ? 1024 : 900,
+          responseMimeType: "application/json",
+          ...(useRelaxedJson ? {} : { responseSchema: responseSchema })
+        };
+
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: contents,
+          config: genConfig
+        });
+
+        const jsonOutput = parseGeminiJsonSafe(response);
+        if (!jsonOutput || typeof jsonOutput.response_text !== 'string' || !jsonOutput.response_text.trim()) {
+          throw new Error(`Gemini JSON missing response_text (${describeGeminiEmptyResponse(response)})`);
+        }
+
+        jsonOutput.response_text = await enforceCleanScriptReply({
+          ai,
+          modelName,
+          text: jsonOutput.response_text,
+          detectedLanguage: jsonOutput.detected_language,
+          incomingMessage,
+          hasAudio: Boolean(audioData)
+        });
         return jsonOutput;
       } catch (error) {
         if (!isGeminiConfigured()) {
@@ -356,23 +412,31 @@ Inspect EVERY detail if this is a UPI / GPay / PhonePe / Paytm / bank payment sc
           return { response_text: "", lead_data: {} };
         }
         const errStr = error.message || String(error);
-        console.error(`[WhatsApp] Gemini API Error (Retries left: ${retries - 1}):`, errStr);
+        lastErrStr = errStr;
+        console.error(`[WhatsApp] Gemini API Error (attempt ${attempt + 1}, retries left: ${retries - 1}):`, errStr);
         retries--;
         if (retries === 0) {
-          console.error('[WhatsApp] Gemini API failed after all retries. Silently ignoring to prevent AI-like fallback messages.');
+          console.error('[WhatsApp] Gemini API failed after all retries and plain-text recovery.');
           sendSystemAlert({
             category: 'AI',
             title: 'WhatsApp Gemini AI Failed After Retries',
-            message: errStr,
-            details: `Model: ${modelName}`
+            message: lastErrStr,
+            details: `Model: ${modelName}\nCustomer msg: ${String(incomingMessage || '').slice(0, 180)}`
           }).catch(() => {});
           return {
             response_text: "",
             lead_data: {}
           };
         }
+        const isContentBlock = /PROHIBITED_CONTENT|blockReason=(?!NONE)|finishReason=SAFETY/i.test(errStr);
+        if (isContentBlock && !usePlainTextFallback) {
+          console.warn('[WhatsApp] Gemini filter blocked structured call; jumping straight to plain-text recovery...');
+          attempt = 3;
+          retries = 1;
+          continue;
+        }
         const isRateLimit = errStr.includes('429') || errStr.toLowerCase().includes('quota') || errStr.toLowerCase().includes('rate');
-        const waitMs = isRateLimit ? 8000 : (retryDelays[attempt] || 3000);
+        const waitMs = isRateLimit ? 8000 : (retryDelays[attempt] || 2500);
         attempt++;
         await new Promise(resolve => setTimeout(resolve, waitMs));
       }
@@ -430,7 +494,11 @@ YOUR JOB ON THIS MESSAGE:
       historyToUse.shift();
     }
     for (const msg of historyToUse) {
-      contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] });
+      const cleanHistText = String(msg.text || '')
+        .replace(/^\[Voice Message\]\s+https?:\/\/\S+/i, '[Voice Message]')
+        .replace(/^\[Audio\]\s+\S+/i, '[Audio Message]')
+        .replace(/^\[Image\]\s+\S+/i, '[Image sent]');
+      contents.push({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: cleanHistText }] });
     }
 
     const finalParts = [];
@@ -457,40 +525,57 @@ YOUR JOB ON THIS MESSAGE:
     };
 
     const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: getGeminiModel(),
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0.3,
-        maxOutputTokens: 220,
-        responseMimeType: 'application/json',
-        responseSchema: schema
-      }
-    });
+    const modelName = getGeminiModel();
+    let parsed = null;
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.3,
+          maxOutputTokens: 450,
+          responseMimeType: 'application/json',
+          responseSchema: schema
+        }
+      });
+      parsed = parseGeminiJsonSafe(response);
+    } catch (firstErr) {
+      console.warn('[WhatsApp Discovery] Retrying classifier without strict schema:', firstErr.message);
+      const retryRes = await ai.models.generateContent({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.35,
+          maxOutputTokens: 600,
+          responseMimeType: 'application/json'
+        }
+      });
+      parsed = parseGeminiJsonSafe(retryRes);
+    }
 
-    const parsed = JSON.parse(response.text);
     const validIds = new Set(allProfiles.map(p => p.id));
-    const matchedId = (parsed.selected_profile_id && validIds.has(parsed.selected_profile_id))
+    const matchedId = (parsed?.selected_profile_id && validIds.has(parsed.selected_profile_id))
       ? parsed.selected_profile_id
       : null;
 
-    let casualText = parsed.casual_response_text || '';
+    let casualText = parsed?.casual_response_text || '';
     if (!matchedId && casualText) {
       casualText = await enforceCleanScriptReply({
         ai,
-        modelName: getGeminiModel(),
+        modelName,
         text: casualText,
-        detectedLanguage: parsed.detected_language,
+        detectedLanguage: parsed?.detected_language,
         incomingMessage,
         hasAudio: Boolean(audioData)
       });
     }
 
     return {
-      detected_language: parsed.detected_language || 'English',
+      detected_language: parsed?.detected_language || 'English',
       selected_profile_id: matchedId,
-      confidence: parsed.confidence || 'LOW',
+      confidence: parsed?.confidence || 'LOW',
       casual_response_text: casualText
     };
   } catch (err) {
@@ -543,8 +628,65 @@ async function enforceCleanScriptReply({ ai, modelName, text, detectedLanguage, 
   }
 }
 
+function extractGeminiText(response) {
+  if (!response) return '';
+  if (typeof response.text === 'string' && response.text.trim()) {
+    return response.text.trim();
+  }
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .filter(p => p && !p.thought && typeof p.text === 'string')
+      .map(p => p.text)
+      .join('')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
+function describeGeminiEmptyResponse(response) {
+  if (!response) return 'no response object';
+  const finishReason = response.candidates?.[0]?.finishReason || 'UNKNOWN';
+  const blockReason = response.promptFeedback?.blockReason || 'NONE';
+  const candidateCount = Array.isArray(response.candidates) ? response.candidates.length : 0;
+  const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
+  return `finishReason=${finishReason}, blockReason=${blockReason}, candidates=${candidateCount}, outputTokens=${outputTokens}`;
+}
+
+function parseGeminiJsonSafe(response) {
+  const raw = extractGeminiText(response);
+  if (!raw) {
+    throw new Error(`Gemini returned empty text (${describeGeminiEmptyResponse(response)})`);
+  }
+  const stripped = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(stripped);
+  } catch (directErr) {
+    const firstBrace = stripped.indexOf('{');
+    const lastBrace = stripped.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(stripped.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error(`Invalid JSON from Gemini (${describeGeminiEmptyResponse(response)}): ${stripped.slice(0, 140)}`);
+  }
+}
+
+function detectSimpleScriptHint(text) {
+  const s = String(text || '');
+  if (/[\u0D00-\u0D7F]/.test(s)) return 'Malayalam';
+  if (/[\u0900-\u097F]/.test(s)) return 'Hindi';
+  if (/[\u0B80-\u0BFF]/.test(s)) return 'Tamil';
+  return 'Manglish';
+}
+
 module.exports = {
   generateWhatsAppResponse,
   classifyAndCasualDiscoveryReply,
-  SENIOR_SALES_EXECUTIVE_CORE_PROMPT
+  SENIOR_SALES_EXECUTIVE_CORE_PROMPT,
+  extractGeminiText,
+  parseGeminiJsonSafe
 };
