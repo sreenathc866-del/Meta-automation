@@ -147,14 +147,74 @@ async function getPagesAndInstagramAccounts() {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${getGraphBaseUrl()}/me/accounts`, {
+  const graphBaseUrl = getGraphBaseUrl();
+  const response = await axios.get(`${graphBaseUrl}/me/accounts`, {
     params: {
-      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url}',
+      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url},connected_instagram_account{id,username,profile_picture_url}',
       access_token: token
     }
   });
 
-  return response.data?.data || [];
+  const pages = response.data?.data || [];
+
+  // Fallback check: resolve page-linked or page-backed IG accounts using the Page Access Token
+  await Promise.all(pages.map(async (page) => {
+    const bizId = page.instagram_business_account?.id || null;
+    const connId = page.connected_instagram_account?.id || null;
+    if (bizId) {
+      page.resolved_instagram_actor_id = bizId;
+      page.instagram_connection_type = 'business';
+      return;
+    }
+    if (connId) {
+      page.resolved_instagram_actor_id = connId;
+      page.instagram_connection_type = 'connected';
+      return;
+    }
+
+    if (page.access_token) {
+      try {
+        const igRes = await axios.get(`${graphBaseUrl}/${page.id}`, {
+          params: {
+            fields: 'instagram_accounts{id,username},page_backed_instagram_accounts{id}',
+            access_token: page.access_token
+          }
+        });
+        const pageIg = igRes.data?.instagram_accounts?.data?.[0] || null;
+        const pageBackedIg = igRes.data?.page_backed_instagram_accounts?.data?.[0] || null;
+        if (pageIg?.id) {
+          page.page_instagram_account = pageIg;
+          page.resolved_instagram_actor_id = pageIg.id;
+          page.instagram_connection_type = 'page_instagram';
+          return;
+        }
+        if (pageBackedIg?.id) {
+          page.page_backed_instagram_account = pageBackedIg;
+          page.resolved_instagram_actor_id = pageBackedIg.id;
+          page.instagram_connection_type = 'page_backed';
+          return;
+        }
+      } catch (e) {
+        // Non-fatal: older pages or restricted tokens may not return page_backed_instagram_accounts
+      }
+    }
+
+    page.resolved_instagram_actor_id = null;
+    page.instagram_connection_type = 'none';
+  }));
+
+  return pages;
+}
+
+async function resolvePageInstagramActorId(pageId) {
+  if (!pageId) return null;
+  try {
+    const pages = await getPagesAndInstagramAccounts();
+    const match = pages.find(p => String(p.id) === String(pageId)) || pages[0];
+    return match?.resolved_instagram_actor_id || null;
+  } catch (e) {
+    return null;
+  }
 }
 
 /**
@@ -434,7 +494,7 @@ async function createAdSet(adAccountId, {
       geo_locations: { countries: ['IN'] },
       age_min: 18,
       age_max: 65,
-      publisher_platforms: ['facebook', 'instagram']
+      targeting_automation: { advantage_audience: 1 }
     }
   };
 
@@ -503,17 +563,14 @@ async function createAdCreative(adAccountId, {
       landing_screen_type: 'welcome_message',
       media_type: 'text',
       text_format: {
+        ...(cleanPrefilled ? { customer_action_type: 'autofill_message' } : {}),
         message: {
           text: cleanWelcome || 'Hi! Please let us know how we can help you.',
           ...(cleanPrefilled ? {
-            ice_breakers: [{ title: cleanPrefilled, payload: cleanPrefilled }]
+            autofill_message: { content: cleanPrefilled }
           } : {})
         }
-      },
-      ...(cleanPrefilled ? {
-        autofill_message: { content: cleanPrefilled },
-        customer_action_type: 'autofill_message'
-      } : {})
+      }
     };
     pageWelcomeJson = JSON.stringify(welcomeObj);
   }
@@ -546,6 +603,7 @@ async function createAdCreative(adAccountId, {
     }
     objectStorySpec = {
       page_id: pageId,
+      ...(instagramActorId ? { instagram_user_id: String(instagramActorId) } : {}),
       video_data: videoData
     };
   } else {
@@ -575,6 +633,7 @@ async function createAdCreative(adAccountId, {
 
     objectStorySpec = {
       page_id: pageId,
+      ...(instagramActorId ? { instagram_user_id: String(instagramActorId) } : {}),
       link_data: linkData
     };
   }
@@ -585,10 +644,16 @@ async function createAdCreative(adAccountId, {
   };
 
   if (advantageMusic) {
+    const isVideoCreative = Boolean(objectStorySpec.video_data);
     payload.degrees_of_freedom_spec = {
-      creative_features_spec: {
-        audio: { enroll_status: 'OPT_IN' }
-      }
+      creative_features_spec: isVideoCreative
+        ? { audio: { enroll_status: 'OPT_IN' } }
+        : {
+            audio: { enroll_status: 'OPT_IN' },
+            image_templates: { enroll_status: 'OPT_IN' },
+            image_touchups: { enroll_status: 'OPT_IN' },
+            text_optimizations: { enroll_status: 'OPT_IN' }
+          }
     };
   }
 
@@ -759,7 +824,11 @@ function extractCreativeDetails(creative) {
     try {
       const pwm = typeof rawPwm === 'string' ? JSON.parse(rawPwm) : rawPwm;
       welcomeMessage = pwm?.text_format?.message?.text || '';
-      prefilledMessage = pwm?.text_format?.autofill_message?.text || '';
+      prefilledMessage = pwm?.text_format?.message?.autofill_message?.content
+        || pwm?.autofill_message?.content
+        || pwm?.text_format?.autofill_message?.text
+        || pwm?.text_format?.message?.ice_breakers?.[0]?.title
+        || '';
     } catch (e) {}
   }
 
@@ -890,6 +959,10 @@ async function updateLiveCampaign(campaignId, updates = {}) {
     if (!instagramActorId) {
       instagramActorId = firstAd?.creative?.object_story_spec?.instagram_user_id || firstAd?.creative?.object_story_spec?.instagram_actor_id || null;
     }
+  }
+
+  if (!instagramActorId && pageId) {
+    instagramActorId = await resolvePageInstagramActorId(pageId);
   }
 
   if (updates.name) {
@@ -1094,6 +1167,7 @@ module.exports = {
   getMetaAdsStatus,
   getAdAccounts,
   getPagesAndInstagramAccounts,
+  resolvePageInstagramActorId,
   searchTargeting,
   browseTargeting,
   uploadAdImage,

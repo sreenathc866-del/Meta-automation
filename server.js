@@ -553,6 +553,37 @@ async function handleMetaWebhook(req, res) {
                   }
                 }
               }
+
+              // Track delivery statuses & async Meta failures (e.g., 24h window expired / media error)
+              if (value && Array.isArray(value.statuses)) {
+                for (const st of value.statuses) {
+                  if (!st?.id || !st?.status) continue;
+                  const firstErr = Array.isArray(st.errors) && st.errors[0] ? st.errors[0] : null;
+                  const errCode = firstErr?.code;
+                  let friendlyError = null;
+                  if (st.status === 'failed' && firstErr) {
+                    friendlyError = String(errCode) === '131047'
+                      ? '24h WhatsApp reply window expired (customer must message first)'
+                      : (firstErr.error_data?.details || firstErr.title || firstErr.message || `Error ${errCode || ''}`).trim();
+                  }
+                  console.log(`[WhatsApp Status] wamid=${st.id} status=${st.status}${friendlyError ? ` error=${friendlyError}` : ''}`);
+                  (async () => {
+                    try {
+                      if (!db) return;
+                      const snap = await db.collection('conversations').where('wamid', '==', st.id).limit(5).get();
+                      if (!snap.empty) {
+                        await Promise.all(snap.docs.map(d => d.ref.update({
+                          delivery_status: st.status,
+                          delivery_error: friendlyError || null,
+                          delivery_updated_at: new Date().toISOString()
+                        })));
+                      }
+                    } catch (statusErr) {
+                      console.warn('[WhatsApp Status] Could not update status:', statusErr.message);
+                    }
+                  })();
+                }
+              }
             }
           }
         }
@@ -1421,7 +1452,9 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
 
     // Send via WhatsApp
     const { sendWhatsAppMessage } = require('./src/services/whatsapp-handler');
-    const wamid = await sendWhatsAppMessage(lead.phone_number, text);
+    const sendRes = await sendWhatsAppMessage(lead.phone_number, text, { detailed: true });
+    const wamid = sendRes?.wamid || null;
+    const whatsappError = sendRes?.error || null;
 
     // Save to conversation history as admin
     const msgNow = new Date().toISOString();
@@ -1430,6 +1463,8 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
       sender: 'admin',
       message: text,
       wamid: wamid || null,
+      delivery_status: wamid ? 'sent' : 'failed',
+      delivery_error: whatsappError || null,
       timestamp: msgNow
     });
     
@@ -1443,7 +1478,14 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
       updated_at: msgNow
     });
 
-    res.json({ success: true, id: newMsgRef.id });
+    res.json({
+      success: true,
+      id: newMsgRef.id,
+      wamid,
+      sentToWhatsApp: Boolean(wamid),
+      delivery_status: wamid ? 'sent' : 'failed',
+      error: whatsappError || null
+    });
   } catch (error) {
     console.error("Admin message error:", error);
     res.status(500).json({ error: error.message });
@@ -1453,7 +1495,7 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
 app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) => {
   try {
     const { id } = req.params;
-    const { type } = req.body; // 'image', 'video', 'audio', 'document'
+    const { type, is_voice_note } = req.body; // 'image', 'video', 'audio', 'document'
     const file = req.file;
     
     if (!file) throw new Error("No file provided");
@@ -1463,63 +1505,135 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
     if (!leadDoc.exists) throw new Error("Lead not found");
     const lead = leadDoc.data();
 
-    // Upload to Firebase Storage (convert webm/incompatible audio to MP3 so iPhone & Android both play it)
+    const isVoiceNote = type === 'audio' && (
+      String(is_voice_note || '').toLowerCase() === 'true' ||
+      is_voice_note === '1' ||
+      /^voice-note-/i.test(file.originalname || '')
+    );
+
+    // Prepare dashboard-compatible audio (.mp3 for iOS Safari & Desktop) + WhatsApp native .ogg Opus voice buffer
     let uploadBuffer = file.buffer;
-    let uploadMime = file.mimetype;
-    let ext = path.extname(file.originalname) || '';
+    let uploadMime = file.mimetype || 'application/octet-stream';
+    let ext = path.extname(file.originalname || '') || '';
+    let waMediaBuffer = file.buffer;
+    let waMediaMime = uploadMime;
+    let waMediaFilename = file.originalname || `media${ext}`;
 
-    if (type === 'audio' && !/\.mp3$/i.test(ext) && !/mpeg/i.test(file.mimetype || '')) {
+    if (type === 'audio') {
+      const os = require('os');
+      const ffmpeg = require('fluent-ffmpeg');
+      const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
+      ffmpeg.setFfmpegPath(ffmpegPath);
+
+      const mimeLow = String(file.mimetype || '').toLowerCase();
+      const guessedInExt = ext || (mimeLow.includes('wav') ? '.wav' : (mimeLow.includes('mp4') ? '.m4a' : (mimeLow.includes('ogg') ? '.ogg' : (mimeLow.includes('mpeg') ? '.mp3' : '.webm'))));
+      const tmpIn = path.join(os.tmpdir(), `in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}${guessedInExt}`);
+      const tmpMp3 = path.join(os.tmpdir(), `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`);
+      const tmpOgg = path.join(os.tmpdir(), `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.ogg`);
+
       try {
-        const ffmpeg = require('fluent-ffmpeg');
-        const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
-        ffmpeg.setFfmpegPath(ffmpegPath);
-
-        const os = require('os');
-        const tmpIn = path.join(os.tmpdir(), `in-${Date.now()}${ext || '.webm'}`);
-        const tmpOut = path.join(os.tmpdir(), `out-${Date.now()}.mp3`);
         fs.writeFileSync(tmpIn, file.buffer);
 
-        await new Promise((resolve, reject) => {
-          ffmpeg(tmpIn)
-            .toFormat('mp3')
-            .audioCodec('libmp3lame')
-            .on('end', resolve)
-            .on('error', reject)
-            .save(tmpOut);
+        // 1. Convert non-MP3 audio to clean MP3 so iPhone Safari & Desktop browsers both show exact duration & play
+        if (!/\.mp3$/i.test(guessedInExt) && !/mpeg/i.test(mimeLow)) {
+          try {
+            await new Promise((resolve, reject) => {
+              ffmpeg(tmpIn)
+                .audioChannels(1)
+                .audioFrequency(44100)
+                .audioBitrate('64k')
+                .toFormat('mp3')
+                .audioCodec('libmp3lame')
+                .on('end', resolve)
+                .on('error', reject)
+                .save(tmpMp3);
+            });
+            uploadBuffer = fs.readFileSync(tmpMp3);
+            uploadMime = 'audio/mpeg';
+            ext = '.mp3';
+          } catch (mp3Err) {
+            console.warn('[Audio Convert MP3] FFmpeg fallback:', mp3Err.message);
+          }
+        }
+
+        // 2. For voice notes (or unsupported browser formats like webm/wav), encode mono OGG/Opus for WhatsApp Cloud API (voice: true)
+        if (isVoiceNote || !/\.mp3$/i.test(ext)) {
+          try {
+            await new Promise((resolve, reject) => {
+              ffmpeg(tmpIn)
+                .audioChannels(1)
+                .audioFrequency(16000)
+                .audioCodec('libopus')
+                .outputOptions(['-b:a', '24k', '-vbr', 'on', '-application', 'voip'])
+                .toFormat('ogg')
+                .on('end', resolve)
+                .on('error', reject)
+                .save(tmpOgg);
+            });
+            waMediaBuffer = fs.readFileSync(tmpOgg);
+            waMediaMime = 'audio/ogg';
+            waMediaFilename = `voice-${Date.now()}.ogg`;
+          } catch (oggErr) {
+            console.warn('[Audio Convert OGG] FFmpeg fallback to MP3 buffer:', oggErr.message);
+            waMediaBuffer = uploadBuffer;
+            waMediaMime = uploadMime;
+            waMediaFilename = `audio-${Date.now()}${ext || '.mp3'}`;
+          }
+        } else {
+          waMediaBuffer = uploadBuffer;
+          waMediaMime = uploadMime;
+          waMediaFilename = `audio-${Date.now()}${ext || '.mp3'}`;
+        }
+      } finally {
+        try { if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn); } catch (e) {}
+        try { if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3); } catch (e) {}
+        try { if (fs.existsSync(tmpOgg)) fs.unlinkSync(tmpOgg); } catch (e) {}
+      }
+    }
+
+    const baseName = `admin-${Date.now()}-${id}${ext}`;
+    const filename = `whatsapp_media/${baseName}`;
+    let publicUrl = '';
+
+    if (getFirebaseStatus().connected && bucket && bucket.name) {
+      try {
+        const fileUpload = bucket.file(filename);
+        await fileUpload.save(uploadBuffer, {
+          contentType: uploadMime,
+          public: true,
+          metadata: {
+            firebaseStorageDownloadTokens: Date.now()
+          }
         });
-
-        uploadBuffer = fs.readFileSync(tmpOut);
-        uploadMime = 'audio/mpeg';
-        ext = '.mp3';
-        try { fs.unlinkSync(tmpIn); } catch (e) {}
-        try { fs.unlinkSync(tmpOut); } catch (e) {}
-      } catch (convErr) {
-        console.warn('[Audio Convert] FFmpeg fallback to original:', convErr.message);
+        try {
+          await fileUpload.makePublic();
+          publicUrl = `https://storage.googleapis.com/${bucket.name}/${filename}`;
+        } catch (e) {
+          publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(filename)}?alt=media`;
+        }
+      } catch (storageErr) {
+        console.warn('[Admin Media] Firebase Storage upload failed, saving locally:', storageErr.message);
       }
     }
 
-    const filename = `whatsapp_media/admin-${Date.now()}-${id}${ext}`;
-    const fileUpload = bucket.file(filename);
-
-    await fileUpload.save(uploadBuffer, {
-      contentType: uploadMime,
-      public: true,
-      metadata: {
-        firebaseStorageDownloadTokens: Date.now()
-      }
-    });
-
-    let publicUrl;
-    try {
-      await fileUpload.makePublic();
-      publicUrl = `https://storage.googleapis.com/${bucket.name}/${filename}`;
-    } catch (e) {
-      publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(filename)}?alt=media`;
+    if (!publicUrl) {
+      const localMediaDir = path.join(__dirname, 'public/uploads/whatsapp_media');
+      if (!fs.existsSync(localMediaDir)) fs.mkdirSync(localMediaDir, { recursive: true });
+      fs.writeFileSync(path.join(localMediaDir, baseName), uploadBuffer);
+      publicUrl = `/uploads/whatsapp_media/${baseName}`;
     }
 
-    // Send via WhatsApp
+    // Send directly via WhatsApp Cloud API (buffer upload -> media_id, works cleanly even from localhost)
     const { sendWhatsAppMedia } = require('./src/services/whatsapp-handler');
-    const wamid = await sendWhatsAppMedia(lead.phone_number, type, publicUrl);
+    const sendRes = await sendWhatsAppMedia(lead.phone_number, type, publicUrl, '', {
+      mediaBuffer: waMediaBuffer,
+      mediaMimeType: waMediaMime,
+      mediaFilename: waMediaFilename,
+      isVoiceNote: isVoiceNote && /ogg/i.test(waMediaMime),
+      detailed: true
+    });
+    const wamid = sendRes?.wamid || null;
+    const whatsappError = sendRes?.error || null;
 
     // Save to conversation history as admin
     const mediaNow = new Date().toISOString();
@@ -1529,6 +1643,8 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
       sender: 'admin',
       message: textLabel,
       wamid: wamid || null,
+      delivery_status: wamid ? 'sent' : 'failed',
+      delivery_error: whatsappError || null,
       timestamp: mediaNow
     });
     
@@ -1542,7 +1658,15 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
       updated_at: mediaNow
     });
 
-    res.json({ success: true, url: publicUrl, id: newMsgRef.id });
+    res.json({
+      success: true,
+      url: publicUrl,
+      id: newMsgRef.id,
+      wamid,
+      sentToWhatsApp: Boolean(wamid),
+      delivery_status: wamid ? 'sent' : 'failed',
+      error: whatsappError || null
+    });
   } catch (error) {
     console.error("Admin media error:", error);
     res.status(500).json({ error: error.message });

@@ -1008,8 +1008,13 @@ function renderConversationMessages(messages) {
     
     let lastDateKey = '';
     let currentDayGroup = null;
+    let lastCustomerMsgTs = 0;
 
     messages.forEach(msg => {
+        if (msg.sender === 'customer' && msg.timestamp) {
+            const cTs = new Date(msg.timestamp).getTime();
+            if (Number.isFinite(cTs) && cTs > lastCustomerMsgTs) lastCustomerMsgTs = cTs;
+        }
         // Group messages by calendar day so iPhone WhatsApp date pills stick smoothly at top while scrolling
         const msgTs = msg.timestamp || Date.now();
         const msgDateKey = getLocalDateKey(msgTs);
@@ -1036,10 +1041,23 @@ function renderConversationMessages(messages) {
            timeStr = formatWhatsAppTime(msg.timestamp);
         }
         
-        // Add tick mark for admin/ai messages
+        // Add tick mark & live WhatsApp delivery status for admin/ai messages
         let tickHtml = "";
+        let deliveryErrHtml = "";
         if (msg.sender === 'admin' || msg.sender === 'ai') {
-            tickHtml = "<span>✅</span>";
+            const ds = String(msg.delivery_status || '').toLowerCase();
+            if (ds === 'failed') {
+                tickHtml = `<span title="WhatsApp delivery failed">❌</span>`;
+                if (msg.delivery_error) {
+                    deliveryErrHtml = `<div style="font-size: 0.72rem; color: #dc2626; margin-top: 4px; font-weight: 600;">⚠️ ${escapeHtmlSafe(msg.delivery_error)}</div>`;
+                }
+            } else if (ds === 'read') {
+                tickHtml = `<span style="color: #2563eb; font-weight: 700;" title="Read on WhatsApp">✓✓</span>`;
+            } else if (ds === 'delivered') {
+                tickHtml = `<span title="Delivered to WhatsApp">✓✓</span>`;
+            } else {
+                tickHtml = "<span>✅</span>";
+            }
         }
         
         const deleteSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 14px; height: 14px; color: #ef4444;"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>`;
@@ -1056,10 +1074,10 @@ function renderConversationMessages(messages) {
         let contentHtml = "";
         if (msg.message && msg.message.startsWith('[Voice Message] ')) {
             const url = msg.message.replace('[Voice Message] ', '');
-            contentHtml = `🎤 Voice Note<br><audio controls src="${url}" style="margin-top:5px; width: 220px;"></audio>`;
+            contentHtml = `🎤 Voice Note<br><audio controls preload="metadata" src="${url}" style="margin-top:5px; width: 240px; max-width: 100%;"></audio>`;
         } else if (msg.message && msg.message.startsWith('[Audio] ')) {
             const url = msg.message.replace('[Audio] ', '');
-            contentHtml = `👨‍💻 Admin: 🎤 Audio<br><audio controls src="${url}" style="margin-top:5px; width: 220px;"></audio>`;
+            contentHtml = `👨‍💻 Admin: 🎤 Audio<br><audio controls preload="metadata" src="${url}" style="margin-top:5px; width: 240px; max-width: 100%;"></audio>`;
         } else if (msg.message && msg.message.startsWith('[Image] ')) {
             const rawImgPart = msg.message.replace('[Image] ', '');
             const [imgUrlPart, ...captionParts] = rawImgPart.split(' | Caption: ');
@@ -1077,9 +1095,23 @@ function renderConversationMessages(messages) {
             contentHtml = msg.sender === 'admin' ? `👨‍💻 Admin: ${escapedText}` : escapedText;
         }
         
-        bubble.innerHTML = contentHtml + timeHtml;
+        bubble.innerHTML = contentHtml + deliveryErrHtml + timeHtml;
         (currentDayGroup || chatWindow).appendChild(bubble);
     });
+
+    const waWindowWarn = document.getElementById('wa-window-warning');
+    if (waWindowWarn) {
+        const isExpired = !lastCustomerMsgTs || ((Date.now() - lastCustomerMsgTs) > 24 * 60 * 60 * 1000);
+        if (isExpired && messages.length > 0) {
+            waWindowWarn.innerText = !lastCustomerMsgTs
+                ? '⏰ Customer has not sent a WhatsApp message yet — Meta blocks free-form replies/voice until they message you.'
+                : '⏰ Last customer message was over 24 hours ago — Meta blocks free-form text/voice until the customer replies on WhatsApp.';
+            waWindowWarn.style.display = 'block';
+        } else {
+            waWindowWarn.style.display = 'none';
+            waWindowWarn.innerText = '';
+        }
+    }
     
     chatWindow.scrollTop = chatWindow.scrollHeight;
 }
@@ -1735,7 +1767,16 @@ async function sendAdminReply() {
         const tickSpan = document.getElementById(tempId);
         if (response.ok) {
             const data = await response.json();
-            if (tickSpan) tickSpan.innerText = '✅';
+            if (data.sentToWhatsApp === false) {
+                if (tickSpan) tickSpan.innerText = '❌';
+                const errNotice = document.createElement('div');
+                errNotice.style.cssText = 'font-size: 0.72rem; color: #dc2626; margin-top: 4px; font-weight: 600;';
+                errNotice.innerText = `⚠️ ${data.error || 'Not delivered to WhatsApp'}`;
+                bubble.insertBefore(errNotice, tickSpan.parentNode);
+                alert('Saved in chat, but WhatsApp delivery failed: ' + (data.error || 'Unknown error'));
+            } else if (tickSpan) {
+                tickSpan.innerText = '✅';
+            }
             
             // Add delete button dynamically if we got the ID
             if (data.id && tickSpan) {
@@ -1787,11 +1828,101 @@ let voiceRecSeconds = 0;
 let pendingVoiceFile = null;
 let pendingVoiceUrl = null;
 let voiceCancelRequested = false;
+let voiceAudioContext = null;
+let voiceMediaStream = null;
+let voiceMediaSource = null;
+let voiceScriptProcessor = null;
+let voiceZeroGain = null;
+let voicePcmChunks = [];
+let voiceUsingPcm = false;
 
 function formatRecTime(sec) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function downsampleFloat32Buffer(chunks, inputRate, targetRate = 16000) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    if (totalLen === 0) return new Float32Array(0);
+
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.length;
+    }
+
+    if (!inputRate || inputRate <= targetRate) {
+        return merged;
+    }
+
+    const ratio = inputRate / targetRate;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const result = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+            sum += merged[j];
+            count++;
+        }
+        result[i] = count > 0 ? (sum / count) : merged[start];
+    }
+    return result;
+}
+
+function encodeWavFromFloat32(samples, sampleRate = 16000) {
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+
+    const writeStr = (pos, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, numSamples * 2, true);
+
+    let bytePos = 44;
+    for (let i = 0; i < numSamples; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(bytePos, clamped < 0 ? clamped * 0x8000 : clamped * 0x7FFF, true);
+        bytePos += 2;
+    }
+
+    return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function cleanupVoiceCaptureNodes() {
+    try { if (voiceScriptProcessor) voiceScriptProcessor.disconnect(); } catch (e) {}
+    try { if (voiceMediaSource) voiceMediaSource.disconnect(); } catch (e) {}
+    try { if (voiceZeroGain) voiceZeroGain.disconnect(); } catch (e) {}
+    if (voiceAudioContext) {
+        try { voiceAudioContext.close(); } catch (e) {}
+    }
+    if (voiceMediaStream) {
+        try { voiceMediaStream.getTracks().forEach(track => track.stop()); } catch (e) {}
+    }
+    voiceScriptProcessor = null;
+    voiceMediaSource = null;
+    voiceZeroGain = null;
+    voiceAudioContext = null;
+    voiceMediaStream = null;
 }
 
 async function toggleVoiceRecording() {
@@ -1804,43 +1935,75 @@ async function toggleVoiceRecording() {
 
 async function startRecording() {
     if (!currentLeadId || isRecording) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let preCreatedCtx = null;
+    if (AudioCtx) {
+        try {
+            // Create & resume synchronously inside the user tap gesture so iOS Safari permits audio capture
+            preCreatedCtx = new AudioCtx();
+            if (preCreatedCtx.state === 'suspended') {
+                preCreatedCtx.resume().catch(() => {});
+            }
+        } catch (e) {
+            preCreatedCtx = null;
+        }
+    }
+
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorder = new MediaRecorder(stream);
+        voiceMediaStream = stream;
         audioChunks = [];
+        voicePcmChunks = [];
         voiceCancelRequested = false;
         pendingVoiceFile = null;
+        voiceUsingPcm = false;
 
-        mediaRecorder.ondataavailable = (event) => {
-            if (event.data.size > 0) audioChunks.push(event.data);
-        };
-
-        mediaRecorder.onstop = () => {
-            clearInterval(voiceRecTimerInterval);
-            stream.getTracks().forEach(track => track.stop());
-
-            if (voiceCancelRequested) {
-                voiceCancelRequested = false;
-                return;
+        if (preCreatedCtx && typeof preCreatedCtx.createScriptProcessor === 'function') {
+            voiceAudioContext = preCreatedCtx;
+            if (voiceAudioContext.state === 'suspended') {
+                await voiceAudioContext.resume().catch(() => {});
             }
+            voiceMediaSource = voiceAudioContext.createMediaStreamSource(stream);
+            voiceScriptProcessor = voiceAudioContext.createScriptProcessor(4096, 1, 1);
+            voiceZeroGain = voiceAudioContext.createGain();
+            voiceZeroGain.gain.value = 0;
 
-            const detectedMime = mediaRecorder.mimeType || (audioChunks[0] && audioChunks[0].type) || 'audio/webm';
-            const ext = detectedMime.includes('mp4') ? 'm4a' : (detectedMime.includes('ogg') ? 'ogg' : 'webm');
-            const audioBlob = new Blob(audioChunks, { type: detectedMime });
-            pendingVoiceFile = new File([audioBlob], `voice-note-${Date.now()}.${ext}`, { type: detectedMime });
+            voiceScriptProcessor.onaudioprocess = (event) => {
+                if (!isRecording) return;
+                const inputData = event.inputBuffer.getChannelData(0);
+                if (inputData && inputData.length > 0) {
+                    voicePcmChunks.push(new Float32Array(inputData));
+                }
+            };
 
-            if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl);
-            pendingVoiceUrl = URL.createObjectURL(audioBlob);
+            voiceMediaSource.connect(voiceScriptProcessor);
+            voiceScriptProcessor.connect(voiceZeroGain);
+            voiceZeroGain.connect(voiceAudioContext.destination);
+            voiceUsingPcm = true;
+        } else {
+            if (preCreatedCtx) {
+                try { preCreatedCtx.close(); } catch (e) {}
+            }
+            mediaRecorder = new MediaRecorder(stream);
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data.size > 0) audioChunks.push(event.data);
+            };
+            mediaRecorder.onstop = () => {
+                clearInterval(voiceRecTimerInterval);
+                cleanupVoiceCaptureNodes();
+                if (voiceCancelRequested) {
+                    voiceCancelRequested = false;
+                    return;
+                }
+                const detectedMime = mediaRecorder.mimeType || (audioChunks[0] && audioChunks[0].type) || 'audio/webm';
+                const ext = detectedMime.includes('mp4') ? 'm4a' : (detectedMime.includes('ogg') ? 'ogg' : 'webm');
+                const audioBlob = new Blob(audioChunks, { type: detectedMime });
+                pendingVoiceFile = new File([audioBlob], `voice-note-${Date.now()}.${ext}`, { type: detectedMime });
+                showVoicePreviewBlob(audioBlob);
+            };
+            mediaRecorder.start(250);
+        }
 
-            const player = document.getElementById('voice-preview-player');
-            const liveBox = document.getElementById('voice-rec-live');
-            const previewBox = document.getElementById('voice-rec-preview');
-            if (player) player.src = pendingVoiceUrl;
-            if (liveBox) liveBox.style.display = 'none';
-            if (previewBox) previewBox.style.display = 'flex';
-        };
-
-        mediaRecorder.start();
         isRecording = true;
         voiceRecSeconds = 0;
 
@@ -1861,26 +2024,68 @@ async function startRecording() {
             if (timerEl) timerEl.innerText = formatRecTime(voiceRecSeconds);
         }, 1000);
     } catch (err) {
+        if (preCreatedCtx) {
+            try { preCreatedCtx.close(); } catch (e) {}
+        }
+        cleanupVoiceCaptureNodes();
         console.error('Microphone access denied or error:', err);
         alert('Could not access microphone.');
     }
 }
 
+function showVoicePreviewBlob(audioBlob) {
+    if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl);
+    pendingVoiceUrl = URL.createObjectURL(audioBlob);
+
+    const player = document.getElementById('voice-preview-player');
+    const liveBox = document.getElementById('voice-rec-live');
+    const previewBox = document.getElementById('voice-rec-preview');
+    if (player) {
+        player.src = pendingVoiceUrl;
+        player.load();
+    }
+    if (liveBox) liveBox.style.display = 'none';
+    if (previewBox) previewBox.style.display = 'flex';
+}
+
 function stopAndPreviewRecording() {
-    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+    if (!isRecording) return;
+    clearInterval(voiceRecTimerInterval);
+    isRecording = false;
+    document.getElementById('voice-record-btn')?.classList.remove('recording');
+
+    if (voiceUsingPcm) {
+        const inputRate = voiceAudioContext?.sampleRate || 48000;
+        const capturedChunks = voicePcmChunks;
+        voicePcmChunks = [];
+        cleanupVoiceCaptureNodes();
+
+        if (capturedChunks.length === 0) {
+            const bar = document.getElementById('voice-recorder-bar');
+            if (bar) bar.style.display = 'none';
+            alert('No microphone audio was captured. Please check mic permission and try again.');
+            return;
+        }
+
+        const targetRate = inputRate > 16000 ? 16000 : inputRate;
+        const downsampled = downsampleFloat32Buffer(capturedChunks, inputRate, targetRate);
+        const wavBlob = encodeWavFromFloat32(downsampled, targetRate);
+        pendingVoiceFile = new File([wavBlob], `voice-note-${Date.now()}.wav`, { type: 'audio/wav' });
+        showVoicePreviewBlob(wavBlob);
+    } else if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.stop();
-        isRecording = false;
-        document.getElementById('voice-record-btn')?.classList.remove('recording');
     }
 }
 
 function cancelVoiceRecording() {
     clearInterval(voiceRecTimerInterval);
-    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+    if (isRecording && !voiceUsingPcm && mediaRecorder && mediaRecorder.state !== 'inactive') {
         voiceCancelRequested = true;
         mediaRecorder.stop();
-        isRecording = false;
     }
+    isRecording = false;
+    voicePcmChunks = [];
+    cleanupVoiceCaptureNodes();
     document.getElementById('voice-record-btn')?.classList.remove('recording');
     const bar = document.getElementById('voice-recorder-bar');
     if (bar) bar.style.display = 'none';
@@ -1898,12 +2103,21 @@ function cancelVoiceRecording() {
 
 async function confirmSendVoiceRecording() {
     if (!pendingVoiceFile) return;
+    const sendBtn = document.getElementById('voice-send-btn');
+    if (sendBtn) {
+        if (sendBtn.disabled) return;
+        sendBtn.disabled = true;
+    }
     const fileToSend = pendingVoiceFile;
     cancelVoiceRecording();
-    await uploadFileToWhatsApp(fileToSend, 'audio');
+    try {
+        await uploadFileToWhatsApp(fileToSend, 'audio', { isVoiceNote: true });
+    } finally {
+        if (sendBtn) sendBtn.disabled = false;
+    }
 }
 
-async function uploadFileToWhatsApp(file, type) {
+async function uploadFileToWhatsApp(file, type, options = {}) {
     if (!currentLeadId || !file) return;
 
     // Determine type if not provided
@@ -1917,6 +2131,9 @@ async function uploadFileToWhatsApp(file, type) {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('type', type);
+    if (options && options.isVoiceNote) {
+        formData.append('is_voice_note', 'true');
+    }
 
     const chatWindow = document.getElementById('chat-window');
     const bubble = document.createElement('div');
@@ -1943,7 +2160,8 @@ async function uploadFileToWhatsApp(file, type) {
         const tickSpan = document.getElementById(tempId);
         if (response.ok) {
             const data = await response.json();
-            if (tickSpan) tickSpan.innerText = '✅';
+            const sentOk = data.sentToWhatsApp !== false;
+            if (tickSpan) tickSpan.innerText = sentOk ? '✅' : '❌';
             
             // Add delete button dynamically if we got the ID
             if (data.id && tickSpan) {
@@ -1976,12 +2194,17 @@ async function uploadFileToWhatsApp(file, type) {
             
             // Update bubble text to show it sent
             let mediaHtml = `<a href="${data.url}" target="_blank">View File</a>`;
-            if (type === 'audio') mediaHtml = `<br><audio controls src="${data.url}" style="margin-top:5px; width: 220px;"></audio>`;
+            if (type === 'audio') mediaHtml = `<br><audio controls preload="metadata" src="${data.url}" style="margin-top:5px; width: 240px; max-width: 100%;"></audio>`;
             else if (type === 'image') mediaHtml = `<br><img src="${data.url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;" />`;
             else if (type === 'video') mediaHtml = `<br><video controls src="${data.url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;"></video>`;
             
-            bubble.innerHTML = `👨‍💻 Admin: [${type.toUpperCase()}] ${mediaHtml}` + timeHtml;
-            if (tickSpan) document.getElementById(tempId).innerText = '✅'; // re-assign since innerHTML replaced it
+            const errHtml = !sentOk ? `<div style="font-size: 0.72rem; color: #dc2626; margin-top: 4px; font-weight: 600;">⚠️ ${escapeHtmlSafe(data.error || 'Not delivered to WhatsApp')}</div>` : '';
+            bubble.innerHTML = `👨‍💻 Admin: [${type.toUpperCase()}] ${mediaHtml}${errHtml}` + timeHtml;
+            const replacedTick = document.getElementById(tempId);
+            if (replacedTick) replacedTick.innerText = sentOk ? '✅' : '❌';
+            if (!sentOk) {
+                alert('Media saved in dashboard, but WhatsApp delivery failed: ' + (data.error || 'Unknown error'));
+            }
         } else {
             if (tickSpan) tickSpan.innerText = '❌';
             alert('Failed to send media to WhatsApp');
@@ -2761,13 +2984,13 @@ function validateCampaignCreativeFields() {
     if (preEl) {
         const len = (preEl.value || '').length;
         if (preCount) {
-            preCount.innerText = `${len} / 300`;
-            preCount.style.color = len > 300 ? '#dc2626' : 'var(--text-secondary)';
+            preCount.innerText = `${len} / 80`;
+            preCount.style.color = len > 80 ? '#dc2626' : 'var(--text-secondary)';
         }
-        if (len > 300) {
+        if (len > 80) {
             valid = false;
             preEl.style.borderColor = '#dc2626';
-            if (preErr) { preErr.innerText = '⚠️ Pre-filled message cannot exceed 300 characters.'; preErr.style.display = 'block'; }
+            if (preErr) { preErr.innerText = `⚠️ Pre-filled message cannot exceed 80 characters (Meta limit). Currently ${len} / 80.`; preErr.style.display = 'block'; }
         } else {
             preEl.style.borderColor = 'var(--border-color)';
             if (preErr) preErr.style.display = 'none';
@@ -2867,6 +3090,57 @@ function validateCampaignForm() {
     return { valid: errors.length === 0, errors };
 }
 
+let _livePlacementRestrictionMsg = '';
+function updatePlacementIgStatus(liveRestrictedMsg) {
+    if (liveRestrictedMsg !== undefined) {
+        _livePlacementRestrictionMsg = liveRestrictedMsg || '';
+    }
+    const el = document.getElementById('camp-placement-ig-status');
+    if (!el) return;
+
+    const placements = document.getElementById('camp-placements')?.value || 'ADVANTAGE_PLUS';
+    const page = (connectedPages && connectedPages[0]) || null;
+    const connType = page?.instagram_connection_type
+        || (page?.instagram_business_account?.id ? 'business'
+            : (page?.connected_instagram_account?.id ? 'connected'
+                : (page?.page_instagram_account?.id ? 'page_instagram'
+                    : (page?.page_backed_instagram_account?.id ? 'page_backed' : 'none'))));
+    const igHandle = page?.instagram_business_account?.username
+        || page?.connected_instagram_account?.username
+        || page?.page_instagram_account?.username
+        || '';
+
+    const messages = [];
+    if (_livePlacementRestrictionMsg) {
+        messages.push(_livePlacementRestrictionMsg);
+    }
+    if (placements === 'ADVANTAGE_PLUS') {
+        messages.push('⚡ Meta Advantage+ Placements ON — Meta automatically optimizes delivery across all eligible placements.');
+    }
+
+    if (page && connType === 'page_backed' && placements !== 'FACEBOOK_ONLY') {
+        messages.push('ℹ️ Instagram account not linked to this Facebook Page yet (using Page backup). Link Instagram in Meta Business Suite for full IG Feed & Stories delivery.');
+    } else if (page && connType === 'none' && placements !== 'FACEBOOK_ONLY') {
+        messages.push('ℹ️ No Instagram account linked to this Page. Connect your Instagram Business account to your Page in Meta Business Suite.');
+    } else if (page && (connType === 'business' || connType === 'connected' || connType === 'page_instagram') && placements !== 'FACEBOOK_ONLY') {
+        messages.push(`✅ Instagram connected${igHandle ? ` (@${igHandle})` : ''} — ready for Feeds, Stories & Reels.`);
+    }
+
+    if (messages.length === 0) {
+        el.style.display = 'none';
+        el.innerText = '';
+        return;
+    }
+
+    const hasIgWarn = Boolean(page) && (connType === 'page_backed' || connType === 'none') && placements !== 'FACEBOOK_ONLY';
+    const isWarn = Boolean(_livePlacementRestrictionMsg) || hasIgWarn;
+    el.style.display = 'block';
+    el.style.background = _livePlacementRestrictionMsg ? '#fff7ed' : (isWarn ? '#fffbeb' : '#ecfdf5');
+    el.style.border = `1px solid ${_livePlacementRestrictionMsg ? '#fdba74' : (isWarn ? '#fde68a' : '#a7f3d0')}`;
+    el.style.color = _livePlacementRestrictionMsg ? '#9a3412' : (isWarn ? '#92400e' : '#065f46');
+    el.innerText = messages.join('\n');
+}
+
 function openNewCampaignModal() {
     editingCampaignDraftId = null;
     editingLiveCampaignId = null;
@@ -2899,6 +3173,9 @@ function openNewCampaignModal() {
     if (prefilledInput) prefilledInput.value = 'Hello! Can I get more info on this?';
     const musicChk = document.getElementById('camp-advantage-music');
     if (musicChk) musicChk.checked = false;
+    const placementsEl = document.getElementById('camp-placements');
+    if (placementsEl) placementsEl.value = 'ADVANTAGE_PLUS';
+    updatePlacementIgStatus('');
     validateWelcomeMessage();
     validateCampaignCreativeFields();
     validateBudgetField();
@@ -3422,7 +3699,15 @@ function editCampaignDraft(id) {
     setVal('camp-welcome-message', draft.welcomeMessage || 'Hi! Please let us know how we can help you.');
     setVal('camp-prefilled-message', draft.prefilledMessage || 'Hello! Can I get more info on this?');
 
-    setVal('camp-placements', draft.placements || 'ALL');
+    const validPlacements = ['ADVANTAGE_PLUS', 'BOTH', 'INSTAGRAM_ONLY', 'FACEBOOK_ONLY'];
+    let fallbackPlacement = 'ADVANTAGE_PLUS';
+    if (Array.isArray(draft.targeting?.publisher_platforms)) {
+        const p = draft.targeting.publisher_platforms;
+        if (p.length === 1 && p[0] === 'instagram') fallbackPlacement = 'INSTAGRAM_ONLY';
+        else if (p.length === 1 && p[0] === 'facebook') fallbackPlacement = 'FACEBOOK_ONLY';
+        else if (p.length === 2 && p.includes('facebook') && p.includes('instagram')) fallbackPlacement = 'BOTH';
+    }
+    setVal('camp-placements', validPlacements.includes(draft.placements) ? draft.placements : fallbackPlacement);
     const budgetVal = draft.dailyBudget || draft.budget || '500';
     setVal('camp-budget', budgetVal);
     setVal('camp-budget-slider', budgetVal);
@@ -3482,6 +3767,7 @@ function editCampaignDraft(id) {
     detectUserGeoContext();
     populateWhatsAppNumbers();
     populateCampaignAiProfiles(draft.aiProfileId || '');
+    updatePlacementIgStatus('');
     validateWelcomeMessage();
     validateCampaignCreativeFields();
     validateBudgetField();
@@ -3576,6 +3862,24 @@ async function editLiveCampaign(id) {
         onBudgetChange(budgetVal, 'input');
 
         const rawTargeting = details.rawTargeting || {};
+        const rawPlatforms = Array.isArray(rawTargeting.publisher_platforms) ? rawTargeting.publisher_platforms : [];
+        let inferredPlacements = 'ADVANTAGE_PLUS';
+        if (rawPlatforms.length === 1 && rawPlatforms[0] === 'instagram') inferredPlacements = 'INSTAGRAM_ONLY';
+        else if (rawPlatforms.length === 1 && rawPlatforms[0] === 'facebook') inferredPlacements = 'FACEBOOK_ONLY';
+        else if (rawPlatforms.length === 2 && rawPlatforms.includes('facebook') && rawPlatforms.includes('instagram')) inferredPlacements = 'BOTH';
+        setVal('camp-placements', inferredPlacements);
+
+        const posRestricted = [];
+        if (Array.isArray(rawTargeting.facebook_positions) && rawTargeting.facebook_positions.length > 0 && !rawTargeting.facebook_positions.includes('feed')) {
+            posRestricted.push(`FB: ${rawTargeting.facebook_positions.join(', ')}`);
+        }
+        if (Array.isArray(rawTargeting.instagram_positions) && rawTargeting.instagram_positions.length > 0 && !rawTargeting.instagram_positions.includes('stream')) {
+            posRestricted.push(`IG: ${rawTargeting.instagram_positions.join(', ')}`);
+        }
+        const liveRestrictedNotice = posRestricted.length > 0
+            ? `⚠️ Live Meta ad set is currently restricted to (${posRestricted.join(' | ')}). Saving with Meta Advantage+ Placements or Facebook & Instagram will restore Feed, Stories & Reels.`
+            : '';
+
         setVal('camp-age-min', rawTargeting.age_min || details.targeting?.ageMin || 21);
         setVal('camp-age-max', rawTargeting.age_max || details.targeting?.ageMax || 65);
 
@@ -3609,6 +3913,7 @@ async function editLiveCampaign(id) {
         document.getElementById('campaign-modal').style.display = 'flex';
         detectUserGeoContext();
         populateWhatsAppNumbers();
+        updatePlacementIgStatus(liveRestrictedNotice);
         validateWelcomeMessage();
         validateCampaignCreativeFields();
         validateBudgetField();
@@ -4340,14 +4645,26 @@ async function saveCampaignDraft() {
     const interests = document.getElementById('camp-interests').value;
 
     const selectedAdAccount = connectedAdAccounts[0]?.id || 'act_primary';
-    const selectedPage = connectedPages[0]?.id || 'page_primary';
-    const instagramActorId = connectedPages[0]?.instagram_business_account?.id || null;
+    const primaryPage = connectedPages[0] || null;
+    const selectedPage = primaryPage?.id || 'page_primary';
+    const instagramActorId = primaryPage?.resolved_instagram_actor_id
+        || primaryPage?.instagram_business_account?.id
+        || primaryPage?.connected_instagram_account?.id
+        || primaryPage?.page_backed_instagram_account?.id
+        || null;
 
     const targeting = {
         age_min: ageMin,
         age_max: ageMax,
-        publisher_platforms: placements === 'INSTAGRAM_ONLY' ? ['instagram'] : (placements === 'FACEBOOK_ONLY' ? ['facebook'] : ['facebook', 'instagram'])
+        targeting_automation: { advantage_audience: 1 }
     };
+    if (placements === 'INSTAGRAM_ONLY') {
+        targeting.publisher_platforms = ['instagram'];
+    } else if (placements === 'FACEBOOK_ONLY') {
+        targeting.publisher_platforms = ['facebook'];
+    } else if (placements === 'BOTH') {
+        targeting.publisher_platforms = ['facebook', 'instagram'];
+    }
 
     if (selectedLocations.length > 0) {
         const countries = [];
@@ -7019,6 +7336,7 @@ window.openNewCampaignModal = openNewCampaignModal;
 window.closeCampaignModal = closeCampaignModal;
 window.editCampaignDraft = editCampaignDraft;
 window.editLiveCampaign = editLiveCampaign;
+window.updatePlacementIgStatus = updatePlacementIgStatus;
 window.validateWelcomeMessage = validateWelcomeMessage;
 window.validateCampaignCreativeFields = validateCampaignCreativeFields;
 window.validateBudgetField = validateBudgetField;

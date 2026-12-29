@@ -652,10 +652,12 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       }
     }
 
+    const resolvedInstagramActorId = c.instagramActorId || await metaAdsService.resolvePageInstagramActorId(c.pageId);
+
     const metaCreative = await metaAdsService.createAdCreative(c.adAccountId, {
       name: `${c.name} - Creative`,
       pageId: c.pageId,
-      instagramActorId: c.instagramActorId,
+      instagramActorId: resolvedInstagramActorId,
       mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
       imageHash: c.imageHash,
       imageUrl: c.imageUrl,

@@ -219,14 +219,16 @@ envManager.onEnvChange((event) => {
 /**
  * Sends a message back to the customer via WhatsApp Cloud API
  */
-async function sendWhatsAppMessage(to, text) {
+async function sendWhatsAppMessage(to, text, options = {}) {
+  const { detailed = false } = options || {};
   const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
   console.log(`[WhatsApp] Sending message to ${to}: "${text}"`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env. Add them to send live outbound messages to WhatsApp customers.');
-    return null;
+    const missingErr = 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env.';
+    console.warn(`[WhatsApp] Warning: ${missingErr}`);
+    return detailed ? { wamid: null, error: missingErr } : null;
   }
 
   try {
@@ -248,9 +250,9 @@ async function sendWhatsAppMessage(to, text) {
     );
     const wamid = response.data?.messages?.[0]?.id;
     console.log('[WhatsApp] Outbound message sent successfully! Response ID:', wamid);
-    return wamid;
+    return detailed ? { wamid, error: null } : wamid;
   } catch (error) {
-    const errMsg = error.response?.data?.error?.message || error.message;
+    const errMsg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
     console.error('[WhatsApp] Failed to send message:', error.response?.data || error.message);
     sendSystemAlert({
       category: 'META',
@@ -258,19 +260,19 @@ async function sendWhatsAppMessage(to, text) {
       message: errMsg,
       details: `Recipient: ${to}\nCode: ${error.response?.data?.error?.code || 'N/A'}`
     }).catch(() => {});
-    return null;
+    return detailed ? { wamid: null, error: errMsg } : null;
   }
 }
 
 function resolveLocalPublicFile(mediaUrl) {
   if (!mediaUrl || typeof mediaUrl !== 'string') return null;
   let relPath = null;
-  if (mediaUrl.startsWith('/images/')) {
+  if (mediaUrl.startsWith('/images/') || mediaUrl.startsWith('/uploads/')) {
     relPath = mediaUrl;
   } else {
     try {
       const parsed = new URL(mediaUrl);
-      if (parsed.pathname && parsed.pathname.startsWith('/images/')) {
+      if (parsed.pathname && (parsed.pathname.startsWith('/images/') || parsed.pathname.startsWith('/uploads/'))) {
         relPath = parsed.pathname;
       }
     } catch (e) {}
@@ -282,11 +284,40 @@ function resolveLocalPublicFile(mediaUrl) {
   return fs.existsSync(fullPath) ? fullPath : null;
 }
 
-function guessImageMime(filePath) {
+function guessMediaMime(filePath) {
   const ext = path.extname(filePath || '').toLowerCase();
   if (ext === '.png') return 'image/png';
   if (ext === '.webp') return 'image/webp';
-  return 'image/jpeg';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.ogg' || ext === '.opus') return 'audio/ogg';
+  if (ext === '.m4a') return 'audio/mp4';
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.pdf') return 'application/pdf';
+  return 'application/octet-stream';
+}
+
+async function uploadBufferMediaToMeta(buffer, mimeType, filename, token, phoneId, graphBaseUrl) {
+  const cleanMime = String(mimeType || 'application/octet-stream').split(';')[0].trim();
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', cleanMime);
+  form.append('file', buffer, {
+    filename: filename || 'media',
+    contentType: cleanMime
+  });
+
+  const res = await axios.post(`${graphBaseUrl}/${phoneId}/media`, form, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...form.getHeaders()
+    },
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+    timeout: 30000
+  });
+
+  return res.data?.id || null;
 }
 
 async function uploadLocalMediaToMeta(localFilePath, token, phoneId, graphBaseUrl) {
@@ -297,26 +328,9 @@ async function uploadLocalMediaToMeta(localFilePath, token, phoneId, graphBaseUr
     return cached.mediaId;
   }
 
-  const form = new FormData();
-  form.append('messaging_product', 'whatsapp');
-  const mime = guessImageMime(localFilePath);
-  form.append('type', mime);
-  form.append('file', fs.createReadStream(localFilePath), {
-    filename: path.basename(localFilePath),
-    contentType: mime
-  });
-
-  const res = await axios.post(`${graphBaseUrl}/${phoneId}/media`, form, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      ...form.getHeaders()
-    },
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity,
-    timeout: 20000
-  });
-
-  const mediaId = res.data?.id;
+  const mime = guessMediaMime(localFilePath);
+  const buffer = fs.readFileSync(localFilePath);
+  const mediaId = await uploadBufferMediaToMeta(buffer, mime, path.basename(localFilePath), token, phoneId, graphBaseUrl);
   if (mediaId) {
     metaMediaIdCache.set(cacheKey, { mediaId, uploadedAt: Date.now() });
     console.log(`[WhatsApp] Uploaded local media "${path.basename(localFilePath)}" -> Meta media_id=${mediaId}`);
@@ -328,14 +342,16 @@ async function uploadLocalMediaToMeta(localFilePath, token, phoneId, graphBaseUr
  * Sends media back to the customer via WhatsApp Cloud API
  * type can be 'image', 'video', 'audio', 'document'
  */
-async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
+async function sendWhatsAppMedia(to, type, mediaUrl, caption = '', options = {}) {
+  const { mediaBuffer = null, mediaMimeType = '', mediaFilename = '', isVoiceNote = false, detailed = false } = options || {};
   const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
-  console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl}`);
+  console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl || mediaFilename}`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env.');
-    return null;
+    const missingErr = 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env.';
+    console.warn(`[WhatsApp] Warning: ${missingErr}`);
+    return detailed ? { wamid: null, error: missingErr } : null;
   }
 
   try {
@@ -346,9 +362,17 @@ async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
       type: type,
     };
 
-    // Prefer direct Meta Media Upload for local /images/* files so Meta never fails crawling Render/localhost URLs
+    // Upload media buffer or local file directly to Meta /media endpoint so Meta never fails fetching URLs
     let uploadedMediaId = null;
-    if (type === 'image') {
+    if (Buffer.isBuffer(mediaBuffer) && mediaBuffer.length > 0) {
+      try {
+        uploadedMediaId = await uploadBufferMediaToMeta(mediaBuffer, mediaMimeType || guessMediaMime(mediaFilename || mediaUrl), mediaFilename || `upload.${type === 'audio' ? 'ogg' : 'bin'}`, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, graphBaseUrl);
+      } catch (bufUpErr) {
+        console.warn('[WhatsApp] Direct buffer upload failed, falling back to URL link:', bufUpErr.response?.data || bufUpErr.message);
+      }
+    }
+
+    if (!uploadedMediaId) {
       const localPath = resolveLocalPublicFile(mediaUrl);
       if (localPath) {
         try {
@@ -363,6 +387,9 @@ async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
     if (caption && ['image', 'video', 'document'].includes(type)) {
       mediaPayload.caption = String(caption).slice(0, 1024);
     }
+    if (type === 'audio' && isVoiceNote && (/ogg/i.test(mediaMimeType) || /\.ogg(\?|$)/i.test(String(mediaUrl || mediaFilename)))) {
+      mediaPayload.voice = true;
+    }
     payload[type] = mediaPayload;
 
     const response = await axios.post(
@@ -376,10 +403,10 @@ async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
       }
     );
     const wamid = response.data?.messages?.[0]?.id;
-    console.log(`[WhatsApp] Outbound ${type} sent successfully (${uploadedMediaId ? 'media_id' : 'link'})! Response ID:`, wamid);
-    return wamid;
+    console.log(`[WhatsApp] Outbound ${type} sent successfully (${uploadedMediaId ? 'media_id' : 'link'}${mediaPayload.voice ? ', voice_note' : ''})! Response ID:`, wamid);
+    return detailed ? { wamid, error: null } : wamid;
   } catch (error) {
-    const errMsg = error.response?.data?.error?.message || error.message;
+    const errMsg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
     console.error(`[WhatsApp] Failed to send ${type}:`, error.response?.data || error.message);
     sendSystemAlert({
       category: 'META',
@@ -387,7 +414,7 @@ async function sendWhatsAppMedia(to, type, mediaUrl, caption = '') {
       message: errMsg,
       details: `Recipient: ${to}\nURL: ${mediaUrl}`
     }).catch(() => {});
-    return null;
+    return detailed ? { wamid: null, error: errMsg } : null;
   }
 }
 

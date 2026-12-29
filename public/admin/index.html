@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=49">
+    <link rel="stylesheet" href="style.css?v=50">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -335,6 +335,7 @@
             </div>
 
             <div class="action-footer">
+                <div id="wa-window-warning" style="display: none; padding: 6px 14px; background: #fffbeb; border-top: 1px solid #fde68a; color: #92400e; font-size: 0.76rem; line-height: 1.35;"></div>
                 <div class="action-top-bar" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <button id="ai-toggle-btn" class="primary-btn ai-toggle-btn" onclick="toggleAi()">⏸ Pause AI (10m)</button>
                     <span id="ai-status-hint" style="font-size: 0.75rem; color: var(--text-secondary); opacity: 0.8;">Bot will auto-reply</span>
@@ -368,21 +369,23 @@
                 </div>
 
                 <!-- WhatsApp-style Voice Recording & Preview Bar -->
-                <div id="voice-recorder-bar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color);">
-                    <div id="voice-rec-live" style="display: flex; align-items: center; gap: 10px; width: 100%; justify-content: space-between;">
-                        <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #ef4444; font-size: 0.92rem;">
+                <div id="voice-recorder-bar" class="voice-recorder-bar" style="display: none;">
+                    <div id="voice-rec-live" class="voice-rec-live">
+                        <div class="voice-rec-status">
                             <span>🔴</span>
                             <span id="voice-rec-timer">0:00</span>
                         </div>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Cancel</button>
-                            <button type="button" onclick="stopAndPreviewRecording()" style="background: #3b82f6; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">⏹️ Stop &amp; Listen</button>
+                        <div class="voice-rec-actions">
+                            <button type="button" class="voice-cancel-btn" onclick="cancelVoiceRecording()">🗑️ Cancel</button>
+                            <button type="button" class="voice-stop-btn" onclick="stopAndPreviewRecording()">⏹️ Stop &amp; Listen</button>
                         </div>
                     </div>
-                    <div id="voice-rec-preview" style="display: none; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap;">
-                        <audio id="voice-preview-player" controls style="flex: 1; min-width: 180px; height: 36px;"></audio>
-                        <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Discard</button>
-                        <button type="button" onclick="confirmSendVoiceRecording()" style="background: #10b981; color: white; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">➤ Send Voice</button>
+                    <div id="voice-rec-preview" class="voice-rec-preview" style="display: none;">
+                        <audio id="voice-preview-player" controls preload="metadata"></audio>
+                        <div class="voice-preview-actions">
+                            <button type="button" class="voice-cancel-btn" onclick="cancelVoiceRecording()">🗑️ Discard</button>
+                            <button type="button" id="voice-send-btn" class="voice-send-btn" onclick="confirmSendVoiceRecording()">➤ Send Voice</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -871,14 +874,16 @@
                         </div>
                         <div>
                             <label style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">
-                                <span>Advantage+ Placements</span>
-                                <span style="color: #10b981; font-weight: 600;">Recommended</span>
+                                <span>Placements</span>
+                                <span style="color: #10b981; font-weight: 600;">Advantage+ Recommended</span>
                             </label>
-                            <select id="camp-placements" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
-                                <option value="BOTH">✨ Facebook & Instagram (Feeds, Stories, Reels, Explore)</option>
-                                <option value="INSTAGRAM_ONLY">📸 Instagram Only (Feed & Reels)</option>
-                                <option value="FACEBOOK_ONLY">👤 Facebook Only</option>
+                            <select id="camp-placements" onchange="if (typeof updatePlacementIgStatus === 'function') updatePlacementIgStatus();" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
+                                <option value="ADVANTAGE_PLUS">⚡ Meta Advantage+ Placements (All Eligible Placements — Auto)</option>
+                                <option value="BOTH">✨ Facebook & Instagram Only (Feeds, Stories, Reels, Explore)</option>
+                                <option value="INSTAGRAM_ONLY">📸 Instagram Only (Feed, Stories & Reels)</option>
+                                <option value="FACEBOOK_ONLY">👤 Facebook Only (Feed, Stories, Reels, Marketplace)</option>
                             </select>
+                            <div id="camp-placement-ig-status" style="display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; font-size: 0.74rem; line-height: 1.35;"></div>
                         </div>
                     </div>
 
@@ -938,7 +943,7 @@
                             <div>
                                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                                     <label for="camp-prefilled-message" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Pre-filled Customer Message</label>
-                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">34 / 300</span>
+                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 600; color: var(--text-secondary);">35 / 80</span>
                                 </div>
                                 <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="validateCampaignCreativeFields(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
                                 <div id="camp-prefilled-error" style="display: none; font-size: 0.74rem; font-weight: 600; color: #dc2626; margin-top: 4px;"></div>
@@ -2285,7 +2290,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=84"></script>
+    <script src="app.js?v=89"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
