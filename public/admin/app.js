@@ -562,14 +562,14 @@ function formatDetailHeaderBadges(lead) {
     if (!lead) return '';
     const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     const calledHeaderBadge = callStatus === 'CALLED'
-        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+        ? `<span class="detail-badge-pill" style="background: #10b981; color: white;">📞 CALLED</span>`
         : (callStatus === 'NOT_TAKEN'
-            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
-            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
+            ? `<span class="detail-badge-pill" style="background: #f59e0b; color: white;">📵 NOT TAKEN</span>`
+            : `<span class="detail-badge-pill" style="background: #ef4444; color: white;">NOT CALLED</span>`);
     const dealWonBadge = isLeadDealWon(lead)
-        ? `<span style="background: #059669; color: white; font-size: 0.75rem; font-weight: 800; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">🏆 DEAL WON</span>`
+        ? `<span class="detail-badge-pill" style="background: #059669; color: white; font-weight: 800;">🏆 DEAL WON</span>`
         : '';
-    return `${dealWonBadge} ${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
+    return `${dealWonBadge}${calledHeaderBadge}${formatLeadScoreBadge(lead)}`;
 }
 
 function escapeHtmlSafe(str) {
@@ -1229,26 +1229,16 @@ async function populateCampaignAiProfiles(selectedId = '') {
 async function syncChatAiProfileSelector(lead) {
     const sel = document.getElementById('chat-lead-ai-profile');
     const badge = document.getElementById('chat-lead-ai-badge');
+    const topBar = document.getElementById('action-top-bar');
     if (!sel || !lead) return;
 
     const isFromAd = Boolean(lead.ad_id || lead.matched_campaign_id || lead.source === 'META_CTWA_AD');
-    if (isFromAd) {
-        // Ad customers are locked to that ad's training — do NOT show multi-profile options on Ad leads
-        sel.style.display = 'none';
-        if (badge) {
-            const label = lead.ai_profile_name || lead.matched_campaign_name || '';
-            if (label) {
-                badge.innerText = `📣 Ad · ${label}`;
-                badge.style.display = 'inline-block';
-            } else {
-                badge.style.display = 'none';
-            }
-        }
-        return;
-    }
 
-    if (badge) badge.style.display = 'none';
-    sel.style.display = 'inline-block';
+    // Keep the static badge hidden; the compact pill dropdown handles both Ad & non-Ad leads cleanly
+    if (badge) {
+        badge.style.display = 'none';
+        badge.title = '';
+    }
 
     if (!Array.isArray(aiProfilesCache) || aiProfilesCache.length === 0) {
         try {
@@ -1260,19 +1250,46 @@ async function syncChatAiProfileSelector(lead) {
             }
         } catch (e) {}
     }
-    sel.innerHTML = `<option value="">🤖 Auto-Detect Training</option>`;
+
+    const prefix = isFromAd ? '📣 ' : '🤖 ';
+    const defaultLabel = isFromAd
+        ? `📣 Ad Default${lead.matched_campaign_name ? ' · ' + lead.matched_campaign_name : ''}`
+        : '🤖 Auto-Detect Training';
+
+    sel.innerHTML = `<option value="">${escapeHtmlSafe(defaultLabel)}</option>`;
     (aiProfilesCache || []).forEach(p => {
         const opt = document.createElement('option');
         opt.value = p.id;
-        opt.innerText = `🤖 ${p.name}`;
+        opt.innerText = isFromAd
+            ? `${prefix}Ad · ${p.name}`
+            : `🤖 ${p.name}`;
         sel.appendChild(opt);
     });
+
     const currentId = lead.ai_profile_auto_discover ? '' : (lead.ai_profile_id || '');
     sel.value = currentId;
+    if (currentId && sel.value !== currentId && lead.ai_profile_name) {
+        const fallbackOpt = document.createElement('option');
+        fallbackOpt.value = currentId;
+        fallbackOpt.innerText = `${prefix}${isFromAd ? 'Ad · ' : ''}${lead.ai_profile_name}`;
+        sel.appendChild(fallbackOpt);
+        sel.value = currentId;
+    }
+
+    sel.classList.toggle('is-ad-lead', isFromAd);
+    sel.classList.toggle('is-manual-override', Boolean(lead.ai_profile_manual));
+    sel.style.display = 'inline-block';
+    const selectedText = sel.options[sel.selectedIndex]?.text || defaultLabel;
+    sel.title = isFromAd
+        ? `${selectedText} (Tap to manually switch AI training${lead.ai_profile_manual ? ' — manual override active' : ''})`
+        : `${selectedText} (AI training profile for this chat)`;
+    if (topBar) topBar.classList.add('has-meta-pill');
 }
 
 async function changeCurrentLeadAiProfile(profileId) {
     if (!currentLeadId) return;
+    const sel = document.getElementById('chat-lead-ai-profile');
+    if (sel) sel.disabled = true;
     try {
         const res = await fetch(`/api/admin/leads/${encodeURIComponent(currentLeadId)}`, {
             method: 'PATCH',
@@ -1283,10 +1300,17 @@ async function changeCurrentLeadAiProfile(profileId) {
         if (!data.success) throw new Error(data.error || 'Failed to update AI profile');
         if (data.lead) {
             const idx = allLeadsCache.findIndex(l => l.id === currentLeadId);
-            if (idx >= 0) allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
+            if (idx >= 0) {
+                allLeadsCache[idx] = { ...allLeadsCache[idx], ...data.lead };
+                await syncChatAiProfileSelector(allLeadsCache[idx]);
+            }
         }
     } catch (err) {
         alert('Could not switch AI training profile for this chat: ' + err.message);
+        const existing = allLeadsCache.find(l => l.id === currentLeadId);
+        if (existing) await syncChatAiProfileSelector(existing);
+    } finally {
+        if (sel) sel.disabled = false;
     }
 }
 window.changeCurrentLeadAiProfile = changeCurrentLeadAiProfile;
@@ -7033,6 +7057,14 @@ async function loadAlertSettings() {
         document.getElementById('alert-email-input').value = c.email || '';
         document.getElementById('alert-phone-input').value = c.whatsappNumber || '';
         document.getElementById('alert-enabled-toggle').checked = c.enabled !== false;
+        const salesPhoneEl = document.getElementById('sales-alert-phone-input');
+        if (salesPhoneEl) salesPhoneEl.value = c.salesWhatsappNumber || '';
+        const salesEmailEl = document.getElementById('sales-alert-email-input');
+        if (salesEmailEl) salesEmailEl.value = c.salesEmail || '';
+        const salesToggleEl = document.getElementById('sales-alert-enabled-toggle');
+        if (salesToggleEl) salesToggleEl.checked = c.salesEnabled !== false;
+        const urgentToggleEl = document.getElementById('urgent-lead-alert-toggle');
+        if (urgentToggleEl) urgentToggleEl.checked = c.urgentLeadAlertEnabled !== false;
         const badge = document.getElementById('alert-smtp-badge');
         if (badge) {
             badge.innerText = c.hasSmtpPass ? '✅ Configured' : '⚠️ Needs App Password';
@@ -7224,19 +7256,22 @@ function renderRecentAlertsLog(alerts) {
     const logEl = document.getElementById('recent-alerts-log');
     if (!logEl) return;
     if (!alerts || alerts.length === 0) {
-        logEl.innerHTML = '<div style="color:var(--text-secondary);">No system errors or alerts recorded yet.</div>';
+        logEl.innerHTML = '<div style="color:var(--text-secondary);">No alerts or notifications recorded yet.</div>';
         return;
     }
     logEl.innerHTML = alerts.map(a => {
         const t = a.timestamp ? new Date(a.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+        const isSales = String(a.category || '').toUpperCase() === 'SALES';
+        const catColor = isSales ? '#059669' : '#ef4444';
+        const sysLabel = a.systemName ? `<span style="font-size:0.68rem;padding:1px 6px;border-radius:999px;background:rgba(100,116,139,0.14);color:var(--text-secondary);font-weight:600;margin-left:4px;">${escapeHtmlSafe(a.systemName)}</span>` : '';
         return `
             <div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-primary);">
                 <div style="display:flex;justify-content:space-between;gap:8px;font-weight:700;">
-                    <span style="color:#ef4444;">[${a.category || 'ALERT'}] ${a.title || ''}</span>
+                    <span style="color:${catColor};">[${escapeHtmlSafe(a.category || 'ALERT')}] ${escapeHtmlSafe(a.title || '')}${sysLabel}</span>
                     <span style="color:var(--text-secondary);font-weight:400;white-space:nowrap;">${t}</span>
                 </div>
-                <div style="color:var(--text-primary);margin-top:2px;">${a.message || ''}</div>
-                <div style="color:var(--text-secondary);margin-top:3px;font-size:0.7rem;">📧 ${a.emailStatus || '-'} &nbsp;|&nbsp; 💬 ${a.whatsappStatus || '-'}</div>
+                <div style="color:var(--text-primary);margin-top:2px;">${escapeHtmlSafe(a.message || '')}</div>
+                <div style="color:var(--text-secondary);margin-top:3px;font-size:0.7rem;">📧 ${escapeHtmlSafe(a.emailStatus || '-')} &nbsp;|&nbsp; 💬 ${escapeHtmlSafe(a.whatsappStatus || '-')}</div>
             </div>
         `;
     }).join('');
@@ -7248,10 +7283,24 @@ async function saveAlertSettings(silent = false) {
         const whatsappNumber = document.getElementById('alert-phone-input').value.trim();
         const smtpPass = document.getElementById('alert-smtp-pass-input').value.trim();
         const enabled = document.getElementById('alert-enabled-toggle').checked;
+        const salesWhatsappNumber = (document.getElementById('sales-alert-phone-input')?.value || '').trim();
+        const salesEmail = (document.getElementById('sales-alert-email-input')?.value || '').trim();
+        const salesEnabled = document.getElementById('sales-alert-enabled-toggle')?.checked !== false;
+        const urgentLeadAlertEnabled = document.getElementById('urgent-lead-alert-toggle')?.checked !== false;
         const res = await fetch('/api/admin/alerts/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, whatsappNumber, smtpUser: email, smtpPass, enabled })
+            body: JSON.stringify({
+                email,
+                whatsappNumber,
+                salesEmail,
+                salesWhatsappNumber,
+                smtpUser: email,
+                smtpPass,
+                enabled,
+                salesEnabled,
+                urgentLeadAlertEnabled
+            })
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Save failed');
@@ -7265,27 +7314,37 @@ async function saveAlertSettings(silent = false) {
     }
 }
 
-async function sendTestSystemAlert() {
-    const btn = document.getElementById('alert-test-btn');
+async function sendTestSystemAlert(targetType = 'system') {
+    const isSales = targetType === 'sales';
+    const btn = document.getElementById(isSales ? 'sales-alert-test-btn' : 'alert-test-btn');
+    const origText = isSales ? '🧪 Send Test Payment / Sales Alert' : '🧪 Send Test Error Alert';
     if (btn) { btn.disabled = true; btn.innerText = 'Sending...'; }
     try {
-        // Auto-save any newly entered email/phone/App Password before sending test
+        // Auto-save any newly entered contacts before sending test
         await saveAlertSettings(true);
-        const res = await fetch('/api/admin/alerts/test', { method: 'POST' });
+        const res = await fetch('/api/admin/alerts/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: isSales ? 'sales' : 'system' })
+        });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Test failed');
         renderRecentAlertsLog(data.recent || []);
         const r = data.result || {};
         alert(
-            `Test Alert Result:\n\n` +
+            `${isSales ? 'Test Payment / Sales Alert' : 'Test System Error Alert'} Result:\n\n` +
             `📧 Email: ${r.email?.sent ? 'Sent!' : 'Not sent (' + (r.email?.reason || 'error') + ')'}\n` +
             `💬 WhatsApp: ${r.whatsapp?.sent ? 'Sent!' : 'Not sent (' + (r.whatsapp?.reason || 'error') + ')'}`
         );
     } catch (err) {
         alert('Test alert error: ' + err.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = '🧪 Send Test Alert'; }
+        if (btn) { btn.disabled = false; btn.innerText = origText; }
     }
+}
+
+async function sendTestSalesAlert() {
+    return sendTestSystemAlert('sales');
 }
 
 if (document.readyState === 'loading') {
@@ -7308,6 +7367,7 @@ window.clearWallpaperImage = clearWallpaperImage;
 window.handleWallpaperUpload = handleWallpaperUpload;
 window.previewWallpaperChanges = previewWallpaperChanges;
 window.saveWallpaperSettings = saveWallpaperSettings;
+window.sendTestSalesAlert = sendTestSalesAlert;
 window.resetWallpaperToDefault = resetWallpaperToDefault;
 window.loadMetaBusinessProfile = loadMetaBusinessProfile;
 window.saveMetaBusinessProfile = saveMetaBusinessProfile;

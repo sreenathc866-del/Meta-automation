@@ -836,7 +836,12 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   let targetProfile = null;
   let isOrganicDiscoveryMode = false;
 
-  if (matchedCampaign && matchedCampaign.aiProfileId) {
+  const hasManualOverride = Boolean(lead && lead.ai_profile_manual === true && lead.ai_profile_id);
+  if (hasManualOverride) {
+    targetProfile = getProfile(lead.ai_profile_id) || null;
+  }
+
+  if (!targetProfile && matchedCampaign && matchedCampaign.aiProfileId) {
     targetProfile = getProfile(matchedCampaign.aiProfileId);
   }
 
@@ -1028,6 +1033,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
           responseText = `This transaction reference (${leadData.payment_utr}) has already been used earlier. Please make a fresh payment of ${expectedAmtLabel} to ${expectedUpiLabel}${expectedPayeeLabel} and share today's completed payment screenshot.`;
           sendSystemAlert({
             category: 'SALES',
+            subType: 'PAYMENT',
             title: '⚠️ Duplicate Payment UTR Blocked!',
             message: `${lead?.customer_name || phoneNumber} sent an already-used UPI Reference (${leadData.payment_utr}).`,
             details: `Phone: ${phoneNumber}\nDate shown: ${leadData.payment_date_text || 'Unknown'}\nAmount shown: ${leadData.payment_amount || 'Unknown'}`
@@ -1232,6 +1238,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
         const expectedAmtLabel = targetProfile?.paymentAmount ? `₹${String(targetProfile.paymentAmount).replace(/^₹\s*/, '')}` : 'the required amount';
         sendSystemAlert({
           category: 'SALES',
+          subType: 'PAYMENT',
           title: '💰 UPI Payment Screenshot Verified — Please Confirm Bank Credit!',
           message: `${updates.customer_name || lead.customer_name || phoneNumber} sent a visually verified payment screenshot (${leadData.payment_amount || expectedAmtLabel}${leadData.payment_utr ? `, UTR: ${leadData.payment_utr}` : ''}). Confirm in your GPay/bank app before activating.`,
           details: `Phone: ${phoneNumber}\nDate shown: ${leadData.payment_date_text || 'Today'}\nCompany: ${updates.business_type || lead.business_type || 'Pending'}\nProfile: ${targetProfile?.name || 'N/A'}`
@@ -1289,9 +1296,27 @@ function notifySalesTeam(leadData, lastMessage) {
   console.log(`"${lastMessage}"`);
   console.log(`\n⚡ Recommended action: Contact immediately.`);
   console.log(`=========================================\n`);
-  
-  // Here you can add logic to send an Email via SendGrid, a Slack webhook, 
-  // or a WhatsApp message to the sales manager.
+
+  // Skip duplicate LEAD alert if payment-verified alert was just dispatched on the same message
+  if (leadData.payment_verified === true) return;
+
+  const custName = leadData.customer_name || leadData.phone_number || 'Customer';
+  const detailsLines = [
+    `Phone: ${leadData.phone_number || 'Unknown'}`,
+    `Score: ${leadData.lead_score || 0}/100 (${leadData.score_tier || 'HIGH'})`
+  ];
+  if (leadData.business_type) detailsLines.push(`Business: ${leadData.business_type}`);
+  if (leadData.service_required) detailsLines.push(`Interested in: ${leadData.service_required}`);
+  if (lastMessage) detailsLines.push(`Message: "${String(lastMessage).slice(0, 220)}"`);
+
+  sendSystemAlert({
+    category: 'SALES',
+    subType: 'LEAD',
+    title: '📞 Customer Needs Immediate Contact!',
+    message: `${custName} needs follow-up from your sales team right away.`,
+    details: detailsLines.join('\n'),
+    dedupeKeyOverride: `SALES:LEAD:${leadData.id || leadData.phone_number}`
+  }).catch(() => {});
 }
 
 module.exports = {

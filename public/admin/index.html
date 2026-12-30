@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Street Talks">
-    <link rel="stylesheet" href="style.css?v=50">
+    <link rel="stylesheet" href="style.css?v=52">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -282,24 +282,24 @@
         <!-- Lead Detail Panel -->
         <section class="detail-panel" id="detail-panel" style="display: none;">
             <div class="detail-header">
-                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                <div class="detail-header-left">
                     <button class="desktop-back-btn" onclick="goBack()" title="Back to chats">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" style="width: 20px; height: 20px;">
                           <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                         </svg>
                     </button>
                     <div id="detail-avatar" class="wa-avatar wa-avatar-sm" style="background: #00a884; cursor: pointer;" onclick="openContactProfileModal()">?</div>
-                    <div style="min-width: 0; cursor: pointer;" onclick="openContactProfileModal()">
-                        <h2 id="detail-name" style="margin: 0; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Customer Name</h2>
-                        <p id="detail-phone" style="margin: 0; font-size: 0.78rem; color: var(--text-secondary);">+91 0000000000</p>
+                    <div class="detail-header-identity" onclick="openContactProfileModal()">
+                        <h2 id="detail-name">Customer Name</h2>
+                        <p id="detail-phone">+91 0000000000</p>
                     </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 15px;">
+                <div class="detail-header-right">
                     <div class="badges" id="detail-badges">
                         <span class="status-badge score-high">75+ · High</span>
                     </div>
                     <!-- Three dots menu icon -->
-                    <div style="position: relative;">
+                    <div class="detail-header-menu">
                         <button class="icon-btn" id="three-dot-menu-btn" onclick="toggleThreeDotMenu(event)" title="Options">
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 24px; height: 24px; color: #4b5563;">
                               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 12.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 18.75a.75.75 0 110-1.5.75.75 0 010 1.5z" />
@@ -336,11 +336,11 @@
 
             <div class="action-footer">
                 <div id="wa-window-warning" style="display: none; padding: 6px 14px; background: #fffbeb; border-top: 1px solid #fde68a; color: #92400e; font-size: 0.76rem; line-height: 1.35;"></div>
-                <div class="action-top-bar" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <div class="action-top-bar" id="action-top-bar">
                     <button id="ai-toggle-btn" class="primary-btn ai-toggle-btn" onclick="toggleAi()">⏸ Pause AI (10m)</button>
-                    <span id="ai-status-hint" style="font-size: 0.75rem; color: var(--text-secondary); opacity: 0.8;">Bot will auto-reply</span>
-                    <span id="chat-lead-ai-badge" style="display: none; margin-left: auto; font-size: 0.72rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; white-space: nowrap;"></span>
-                    <select id="chat-lead-ai-profile" onchange="changeCurrentLeadAiProfile(this.value)" title="AI Training Profile replying to this customer" style="display: none; margin-left: auto; max-width: 195px; padding: 4px 8px; font-size: 0.74rem; font-weight: 600; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer;">
+                    <span id="ai-status-hint" class="ai-status-hint">Bot will auto-reply</span>
+                    <span id="chat-lead-ai-badge" class="chat-lead-ai-badge" style="display: none;"></span>
+                    <select id="chat-lead-ai-profile" class="chat-lead-ai-profile" onchange="changeCurrentLeadAiProfile(this.value)" title="AI Training Profile replying to this customer" style="display: none;">
                         <option value="">🤖 Auto-Detect Training</option>
                     </select>
                 </div>
@@ -2161,46 +2161,80 @@
                     </div>
                 </div>
 
-                <!-- TAB 3: Automatic System Alerts & Recovery Contacts -->
+                <!-- TAB 3: Automatic System Error Alerts vs Client Sales & Payment Alerts -->
                 <div id="set-pane-alerts" style="display: none;">
-                    <div style="padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); font-size: 0.8rem; margin-bottom: 12px; line-height: 1.45;">
-                        🚨 Used automatically for <b>Server / Meta / AI Error Alerts</b> AND <b>Forgot PIN OTP Resets</b> (zero coding needed for any business).
-                    </div>
-
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
-                        <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Alert / Recovery Email</label>
-                            <input type="email" id="alert-email-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                    <!-- Card 1: Client Company / Sales Team (Payment & Urgent Contact) -->
+                    <div style="padding: 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); margin-bottom: 14px;">
+                        <div style="font-size: 0.86rem; font-weight: 700; color: #059669; margin-bottom: 4px;">💰 Payment &amp; Immediate Contact Alerts (Client / Sales Team)</div>
+                        <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 10px; line-height: 1.4;">
+                            Only <b>payment received/verified</b>, <b>duplicate UTR warnings</b>, and <b>customers needing immediate contact</b> are sent here (no technical errors).
                         </div>
-                        <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Personal WhatsApp</label>
-                            <input type="text" id="alert-phone-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                            <div>
+                                <label for="sales-alert-phone-input" style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Client Sales WhatsApp Number</label>
+                                <input type="text" id="sales-alert-phone-input" placeholder="e.g. 919876543210" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label for="sales-alert-email-input" style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Client Sales Email (Optional)</label>
+                                <input type="email" id="sales-alert-email-input" placeholder="sales@company.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                            </div>
                         </div>
+                        <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;">
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="sales-alert-enabled-toggle" checked>
+                                <span>Send Payment Verified &amp; Duplicate UTR Alerts</span>
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="urgent-lead-alert-toggle" checked>
+                                <span>Send Immediate Contact / High-Score Lead Alerts</span>
+                            </label>
+                        </div>
+                        <button type="button" id="sales-alert-test-btn" onclick="sendTestSalesAlert()" style="width: 100%; background: #059669; color: white; border: none; padding: 7px 12px; border-radius: 8px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">🧪 Send Test Payment / Sales Alert</button>
                     </div>
 
-                    <div style="margin-bottom: 10px;">
-                        <label style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">
-                            <span>Gmail App Password (for Email Alerts &amp; OTP)</span>
-                            <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
-                        </label>
-                        <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
-                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px;">Leave email blank to auto-use your Meta Business Profile email. App password: Google Account → Security → App passwords.</div>
+                    <!-- Card 2: Developer / Admin (System Errors Only + Forgot-PIN OTP) -->
+                    <div style="padding: 12px; border-radius: 10px; background: rgba(239, 68, 68, 0.07); border: 1px solid rgba(239, 68, 68, 0.25); margin-bottom: 12px;">
+                        <div style="font-size: 0.86rem; font-weight: 700; color: #dc2626; margin-bottom: 4px;">🚨 System Error Alerts (Developer / Admin Only)</div>
+                        <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 10px; line-height: 1.4;">
+                            Receives <b>Server / Meta / AI Errors</b> (with System name, URL &amp; Project ID) and <b>Forgot PIN OTP Resets</b>.
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                            <div>
+                                <label for="alert-email-input" style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Admin Alert / Recovery Email</label>
+                                <input type="email" id="alert-email-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label for="alert-phone-input" style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Admin Personal WhatsApp</label>
+                                <input type="text" id="alert-phone-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                            </div>
+                        </div>
+
+                        <div style="margin-bottom: 10px;">
+                            <label style="display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">
+                                <span>Gmail App Password (for Email Alerts &amp; OTP)</span>
+                                <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
+                            </label>
+                            <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                            <div style="font-size: 0.71rem; color: var(--text-secondary); margin-top: 4px;">Leave email blank to auto-use Meta Business Profile email. App password: Google Account → Security → App passwords.</div>
+                        </div>
+
+                        <div style="margin-bottom: 10px;">
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="alert-enabled-toggle" checked>
+                                <span>Enable Automatic System Error Alerts</span>
+                            </label>
+                        </div>
+
+                        <button type="button" id="alert-test-btn" onclick="sendTestSystemAlert()" style="width: 100%; background: #ef4444; color: white; border: none; padding: 7px 12px; border-radius: 8px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">🧪 Send Test Error Alert</button>
                     </div>
 
-                    <div style="margin-bottom: 14px;">
-                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer;">
-                            <input type="checkbox" id="alert-enabled-toggle" checked>
-                            <span>Enable Automatic Error Alerts</span>
-                        </label>
-                    </div>
-
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
-                        <button type="button" onclick="saveAlertSettings()" style="flex: 1; background: #00a884; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">💾 Save Alert Settings</button>
-                        <button type="button" id="alert-test-btn" onclick="sendTestSystemAlert()" style="flex: 1; background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">🧪 Send Test Alert</button>
+                    <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+                        <button type="button" onclick="saveAlertSettings()" style="flex: 1; background: #00a884; color: white; border: none; padding: 9px 14px; border-radius: 8px; font-weight: 700; font-size: 0.86rem; cursor: pointer;">💾 Save All Alert Settings</button>
                     </div>
 
                     <div style="border-top: 1px solid var(--border-color); padding-top: 10px;">
-                        <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Recent System Alerts</div>
+                        <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Recent Alerts Log</div>
                         <div id="recent-alerts-log" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; font-size: 0.76rem;">
                             <div style="color: var(--text-secondary);">No recent alerts.</div>
                         </div>
@@ -2290,7 +2324,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=89"></script>
+    <script src="app.js?v=92"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

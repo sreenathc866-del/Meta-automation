@@ -1094,6 +1094,7 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
         updates.ai_profile_id = null;
         updates.ai_profile_name = null;
         updates.ai_profile_auto_discover = true;
+        updates.ai_profile_manual = false;
       } else {
         const prof = aiProfilesService.getProfile(cleanProfId);
         if (!prof) {
@@ -1102,6 +1103,7 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
         updates.ai_profile_id = prof.id;
         updates.ai_profile_name = prof.name;
         updates.ai_profile_auto_discover = false;
+        updates.ai_profile_manual = true;
       }
     }
 
@@ -2065,12 +2067,21 @@ app.post('/api/admin/alerts/config', async (req, res) => {
 app.post('/api/admin/alerts/test', async (req, res) => {
   try {
     const cfg = await alertNotifier.getAlertConfigSafeAsync();
-    const result = await alertNotifier.sendSystemAlert({
-      category: 'TEST',
-      title: 'Test System Alert from Settings',
-      message: `This is a test alert confirming your Email (${cfg.email || 'not set'}) and WhatsApp (${cfg.whatsappNumber || 'not set'}) monitoring notifications are active.`,
-      force: true
-    });
+    const isSalesTest = String(req.body?.type || '').toLowerCase() === 'sales';
+    const result = isSalesTest
+      ? await alertNotifier.sendSystemAlert({
+          category: 'SALES',
+          subType: 'PAYMENT',
+          title: '🧪 Test Payment & Sales Alert',
+          message: `This is a test notification confirming your client Sales WhatsApp (${cfg.salesWhatsappNumber || 'not set'}) and Email (${cfg.salesEmail || 'not set'}) receive payment & urgent contact alerts.`,
+          force: true
+        })
+      : await alertNotifier.sendSystemAlert({
+          category: 'TEST',
+          title: 'Test System Alert from Settings',
+          message: `This is a test alert confirming your developer Email (${cfg.email || 'not set'}) and WhatsApp (${cfg.whatsappNumber || 'not set'}) error monitoring notifications are active.`,
+          force: true
+        });
     const recent = await alertNotifier.getRecentAlerts(20);
     res.json({ success: true, result, recent });
   } catch (err) {
